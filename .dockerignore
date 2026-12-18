@@ -1,0 +1,10 @@
+**/target/
+**/node_modules/
+web/.next/
+web/lib/i2c/
+data/
+scala/project/project/
+**/.bsp/
+.env
+python/
+*.zip

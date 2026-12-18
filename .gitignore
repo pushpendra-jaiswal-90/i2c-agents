@@ -1,0 +1,18 @@
+target/
+**/target/
+project/project/
+.bsp/
+__pycache__/
+*.egg-info/
+.venv/
+data/
+.env
+node_modules/
+web/.next/
+web/lib/i2c/
+
+# local only
+.idea/
+.DS_Store
+/backups/
+/i2c-agents-v*.zip

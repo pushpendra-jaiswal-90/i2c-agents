@@ -1,0 +1,22 @@
+{
+  "_comment": "A bank's corporate API credit alert (virtual account / NEFT / RTGS / IMPS), the shape most Indian banks' collection APIs share. Copy and rename the fields for your bank (HDFC, ICICI, Axis, Kotak ...).",
+  "filter_field": "creditDebitFlag",
+  "filter_values": ["C", "CR", "CREDIT"],
+  "rrn": "utr",
+  "utr": "utr",
+  "amount": "amount",
+  "currency": "currency",
+  "status": "",
+  "payer_name": "remitterName",
+  "payer_account": "remitterAccount",
+  "payer_ifsc": "remitterIfsc",
+  "virtual_account": "virtualAccount",
+  "payer_vpa": "remitterVpa",
+  "payee_vpa": "",
+  "note": "narration",
+  "txn_ref": "remitterReference",
+  "date": "creditDate",
+  "rail": "mode",
+  "default_rail": "NEFT",
+  "source_format": "bank_api"
+}

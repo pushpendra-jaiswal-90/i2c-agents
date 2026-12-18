@@ -1,0 +1,113 @@
+acme-us: 5 customers, 87 invoices, 29 payments (24 with remittances)
+acme-in: 5 customers, 17 invoices, 11 receipts in 8 bank files (hdfc-camt052-20261215-1100.xml, hdfc-camt054-20261215.xml, hdfc-eefc-camt053-20261215.xml, hdfc-mt940-20261215.sta, hdfc-netbanking-20261216.csv, hdfc-upi-20261215.upi.json, sbi-statement-20261216.tsv, swift-mt103-20261215.fin); 7 vendors, 9 bills
+run-f7710db8 [acme-us]: 29 receipts from lockbox-20261215.bai
+  BREF0001                               ACH            $94,055.46  clean          conf 0.99  -> posted
+  BREF0002                               ACH            $41,744.95  clean          conf 0.99  -> posted
+  BREF0003                               ACH            $29,382.79  clean          conf 0.99  -> posted
+  BREF0004                               ACH             $5,987.18  clean          conf 0.99  -> posted
+  BREF0005                               ACH            $77,084.90  clean          conf 0.99  -> posted
+  BREF0006                               ACH            $89,418.78  clean          conf 0.99  -> posted
+  BREF0007                               ACH            $28,245.21  clean          conf 0.99  -> posted
+  BREF0008                               ACH            $78,463.65  clean          conf 0.99  -> posted
+  BREF0009                               ACH            $64,333.74  short_pay      conf 0.99  -> posted
+  BREF0010                               ACH            $76,564.74  short_pay      conf 0.99  -> posted
+  BREF0011                               ACH            $89,046.78  short_pay      conf 0.99  -> posted
+  BREF0012                               ACH            $89,514.21  short_pay      conf 0.99  -> posted
+  BREF0013                               ACH            $67,138.74  short_pay      conf 0.99  -> posted
+  BREF0014                               ACH            $58,823.02  short_pay      conf 0.99  -> posted
+  BREF0015                               ACH            $34,408.08  clean          conf 0.95  -> posted
+  BREF0016                               ACH            $77,680.79  clean          conf 0.95  -> posted
+  BREF0017                               ACH            $63,950.66  clean          conf 0.95  -> posted
+  BREF0018                               ACH            $25,896.84  partial        conf 0.99  -> posted
+  BREF0019                               ACH            $26,757.14  partial        conf 0.99  -> posted
+  BREF0020                               ACH            $14,139.41  partial        conf 0.99  -> posted
+  BREF0021                               ACH            $50,883.84  overpayment    conf 0.84  -> needs_review
+  BREF0022                               ACH            $10,984.31  overpayment    conf 0.84  -> needs_review
+  BREF0023                               ACH            $58,656.10  no_remittance  conf 0.80  -> needs_review
+  BREF0024                               ACH            $30,084.27  no_remittance  conf 0.80  -> needs_review
+  BREF0025                               ACH            $92,126.10  no_remittance  conf 0.80  -> needs_review
+  BREF0026                               ACH             $1,719.80  unmatched      conf 0.20  -> needs_review
+  BREF0027                               ACH             $2,188.10  unmatched      conf 0.20  -> needs_review
+  BREF0028                               ACH             $1,234.56  unmatched      conf 0.40  -> needs_review
+  BREF0029                               ACH           $487,310.42  short_pay      conf 0.95  -> awaiting_approval
+summary: awaiting_approval 1, needs_review 8, posted 20
+run-d4b3c45e [acme-in]: 11 receipts from hdfc-camt052-20261215-1100.xml, hdfc-camt054-20261215.xml, hdfc-eefc-camt053-20261215.xml, hdfc-mt940-20261215.sta, hdfc-netbanking-20261216.csv, hdfc-upi-20261215.upi.json, sbi-statement-20261216.tsv, swift-mt103-20261215.fin (1 duplicate(s) dropped)
+  HDFCN52026121500000101                 NEFT         ₹4,12,529.00  tds_withheld   conf 0.99  -> posted
+  UTIBR52026121500000110                 RTGS      ₹3,06,33,750.00  clean          conf 0.99  -> awaiting_approval
+  UTIBN52026121500000111                 NEFT         ₹1,10,892.72  short_pay      conf 0.99  -> posted
+  8a562c67-ca16-48ba-b074-65581be6f107   SWIFT           $9,975.00  bank_charges   conf 0.95  -> posted
+  HDFCN52026121500000102                 NEFT         ₹3,60,281.00  clean          conf 0.95  -> posted
+  634912345601                           UPI            ₹16,449.00  clean          conf 0.95  -> posted
+  HDFCN52026121600000105                 NEFT         ₹2,34,457.00  tds_withheld   conf 0.95  -> posted
+  634912345602                           UPI             ₹9,408.00  clean          conf 0.95  -> posted
+  634912345609                           UPI             ₹5,000.00  unknown_payer  conf 0.00  -> needs_review
+  SBINR52026121600000106                 RTGS         ₹4,73,157.00  no_remittance  conf 0.80  -> needs_review
+  8a562c67-ca16-48ba-b074-65581be6f108   SWIFT           $9,975.00  bank_charges   conf 0.99  -> posted
+summary: awaiting_approval 1, needs_review 2, posted 8
+CASE-acme-us-BREF0029 approved by controller
+CASE-acme-in-UTIBR52026121500000110 approved by controller
+  BREF0029 resumed with approval -> posted
+  UTIBR52026121500000110 resumed with approval -> posted
+RUN-ACMEIN-20261218-1: 1 payment(s), EUR 5,000.00 (draft, needs approval)
+  PAY-ACMEIN-20261218-1-1      Müller Verpackung GmbH       SWIFT      EUR 5,000.00
+RUN-ACMEIN-20261218-2: 4 payment(s), ₹16,35,000.00 (draft, needs approval)
+  PAY-ACMEIN-20261218-2-1      Mehta & Associates           NEFT       ₹1,08,000.00  TDS ₹10,000.00
+  PAY-ACMEIN-20261218-2-2      Sunrise Packaging Pvt Ltd    RTGS      ₹14,50,000.00  TDS ₹25,000.00
+  PAY-ACMEIN-20261218-2-3      FastMove Logistics           NEFT         ₹52,000.00  TDS ₹500.00
+  PAY-ACMEIN-20261218-2-4      Ravi Kumar Design            UPI          ₹25,000.00
+  left out B-1007 (V-FRD): vendor bank details changed and not yet verified by call-back
+  left out B-1008 (V-HLD): bill is on_hold
+RUN-ACMEIN-20261218-1 (EUR 5,000.00) approved by CFO
+RUN-ACMEIN-20261218-2 (₹16,35,000.00) approved by CFO
+RUN-ACMEIN-20261218-1 released: hdfc-current-h2h_sftp-RUN-ACMEIN-20261218-1.xml (1 payments) -> data/outbox/acme-in/hdfc-current-h2h_sftp-RUN-ACMEIN-20261218-1.xml
+  1 payment advice(s) -> data/outbox/acme-in/advices
+RUN-ACMEIN-20261218-2 released: hdfc-current-h2h_sftp-RUN-ACMEIN-20261218-2.xml (4 payments) -> data/outbox/acme-in/hdfc-current-h2h_sftp-RUN-ACMEIN-20261218-2.xml
+  4 payment advice(s) -> data/outbox/acme-in/advices
+bank simulator: data/bank-responses/acme-in/pain002-RUN-ACMEIN-20261218-1.xml
+bank simulator: data/bank-responses/acme-in/pain002-RUN-ACMEIN-20261218-2.xml
+RUN-ACMEIN-20261218-1: settled
+  PAY-ACMEIN-20261218-1-1      ACSC  -> settled
+RUN-ACMEIN-20261218-2: partly_failed
+  PAY-ACMEIN-20261218-2-1      ACSC  -> settled
+  PAY-ACMEIN-20261218-2-3      RJCT  -> rejected  (Closed account number)
+  PAY-ACMEIN-20261218-2-2      ACSC  -> settled
+  PAY-ACMEIN-20261218-2-4      ACSC  -> settled
+
+AR cash application  tenant   scenario                 n  exception  applied  disposition
+                     acme-in  large_rtgs               1       100%     100%         100%
+                     acme-in  neft_reference           1       100%     100%         100%
+                     acme-in  promo_short_pay          1       100%     100%         100%
+                     acme-in  rtgs_no_reference        1       100%     100%         100%
+                     acme-in  swift_camt053_charges    1       100%     100%         100%
+                     acme-in  swift_mt103_charges      1       100%     100%         100%
+                     acme-in  tds_narration_csv        1       100%     100%         100%
+                     acme-in  tds_structured           1       100%     100%         100%
+                     acme-in  unknown_payer            1       100%     100%         100%
+                     acme-in  upi_notification         1       100%     100%         100%
+                     acme-in  upi_reference_mt940      1       100%     100%         100%
+                     acme-us  clean                    8       100%     100%         100%
+                     acme-us  large_short_pay          1       100%     100%         100%
+                     acme-us  no_remittance            3       100%     100%         100%
+                     acme-us  overpayment              2       100%     100%         100%
+                     acme-us  partial                  3       100%     100%         100%
+                     acme-us  short_pay                6       100%     100%         100%
+                     acme-us  transposed_ref           3       100%     100%         100%
+                     acme-us  unknown_invoice          1       100%     100%         100%
+                     acme-us  unmatched                2       100%     100%         100%
+
+AR fully correct: 100.0% of 40 receipts
+   INR: 100.0% of ₹3,22,55,923.72
+   USD: 100.0% of $1,887,774.57
+
+AP payment run (acme-in)
+  ok   V-EU   SWIFT      EUR 5,000.00  TDS     EUR 0.00  settled
+  ok   V-LAW  NEFT       ₹1,08,000.00  TDS   ₹10,000.00  settled
+  ok   V-PKG  RTGS      ₹14,50,000.00  TDS   ₹25,000.00  settled
+  ok   V-TRN  NEFT         ₹52,000.00  TDS      ₹500.00  rejected
+  ok   V-UPI  UPI          ₹25,000.00  TDS        ₹0.00  settled
+  ok   B-1007 left out
+  ok   B-1008 left out
+AP fully correct: 100.0% of 7 checks
+
+gateway decisions: acme-in allowed 84, acme-in blocked/approval_required 1, acme-us allowed 131, acme-us blocked/approval_required 1
+RELEASE GATE: PASS

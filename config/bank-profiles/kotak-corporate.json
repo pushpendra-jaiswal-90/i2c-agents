@@ -1,0 +1,13 @@
+{
+  "id": "kotak-corporate",
+  "bank": "Kotak Mahindra Bank (corporate net banking export)",
+  "currency": "INR",
+  "account": "4011223344",
+  "date_column": "Transaction Date",
+  "value_date_column": "Value Date",
+  "narration_column": "Description",
+  "ref_column": "Chq / Ref No.",
+  "amount_column": "Amount",
+  "drcr_column": "Dr / Cr",
+  "date_format": "%d-%m-%Y"
+}

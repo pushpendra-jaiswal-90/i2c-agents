@@ -1,0 +1,47 @@
+{#- Default invoice / credit note / debit note template. Tenants override it with their own (erp-ar put_document_template).
+    Context: tenant (name, logo_url, bank, terms, brand_color), doc (computed invoice: input, lines, totals, e_invoice, upi_uri). -#}
+{%- set c = doc.input.currency -%}
+{%- set titles = {"INV": "Tax Invoice", "CRN": "Credit Note", "DBN": "Debit Note"} -%}
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>{{ doc.input.invoice_no }}</title>
+<style>
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#1a1a1a;margin:32px;font-size:13px}
+ h1{font-size:20px;margin:0;color:{{ tenant.brand_color | default("#1f4e79") }}}
+ table{border-collapse:collapse;width:100%;margin-top:16px} th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}
+ th{background:#f4f6f8;font-weight:600} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+ .row{display:flex;justify-content:space-between;gap:24px;margin-top:16px} .muted{color:#666}
+ .tot td{border:none} .grand td{font-weight:700;font-size:15px;border-top:2px solid #333}
+ @media print{body{margin:12mm}}
+</style></head><body>
+<div class="row">
+  <div>{% if tenant.logo_url | default("") %}<img src="{{ tenant.logo_url }}" alt="" height="48">{% endif %}
+    <h1>{{ titles[doc.input.doc_type] | default("Invoice") }}</h1>
+    <div><strong>{{ doc.input.seller.legal_name }}</strong><br>{{ doc.input.seller.line1 }}, {{ doc.input.seller.city }} {{ doc.input.seller.pin }}
+    {% if doc.input.seller.gstin %}<br>GSTIN {{ doc.input.seller.gstin }}{% endif %}</div></div>
+  <div style="text-align:right"><div><strong>{{ doc.input.invoice_no }}</strong></div>
+    <div class="muted">Date {{ doc.input.invoice_date }}{% if doc.input.due_date %} · Due {{ doc.input.due_date }}{% endif %}</div></div>
+</div>
+<div class="row"><div><div class="muted">Bill to</div><strong>{{ doc.input.buyer.legal_name }}</strong><br>{{ doc.input.buyer.line1 }}, {{ doc.input.buyer.city }} {{ doc.input.buyer.pin }}
+  {% if doc.input.buyer.gstin %}<br>GSTIN {{ doc.input.buyer.gstin }}{% endif %}</div></div>
+<table><thead><tr><th>#</th><th>Item</th><th>HSN/SAC</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Discount</th><th class="n">Taxable</th>
+{% if doc.tax_regime == "intra_state" %}<th class="n">CGST</th><th class="n">SGST</th>{% else %}<th class="n">{% if doc.tax_regime == "non_gst" %}Tax{% else %}IGST{% endif %}</th>{% endif %}<th class="n">Total</th></tr></thead><tbody>
+{% for l in doc.lines %}<tr><td>{{ l.sl_no }}</td><td>{{ l.description }}</td><td>{{ l.hsn }}</td><td class="n">{{ l.quantity }} {{ l.unit }}</td>
+<td class="n">{{ l.unit_price_cents | money(c) }}</td><td class="n">{{ l.discount_cents | money(c) }}</td><td class="n">{{ l.taxable_cents | money(c) }}</td>
+{% if doc.tax_regime == "intra_state" %}<td class="n">{{ l.cgst_cents | money(c) }}<br><span class="muted">{{ (l.tax_rate_bps // 2) | pct }}%</span></td><td class="n">{{ l.sgst_cents | money(c) }}<br><span class="muted">{{ (l.tax_rate_bps // 2) | pct }}%</span></td>
+{% else %}<td class="n">{{ l.igst_cents | money(c) }}<br><span class="muted">{{ l.tax_rate_bps | pct }}%</span></td>{% endif %}
+<td class="n">{{ l.total_cents | money(c) }}</td></tr>{% endfor %}
+</tbody></table>
+<div class="row"><div style="max-width:55%">
+  <div class="muted">Amount in words</div><div>{{ doc.amount_in_words }}</div>
+  {% if tenant.bank is defined %}<p class="muted">Pay to {{ tenant.bank.name }} · A/c {{ tenant.bank.account }} · IFSC {{ tenant.bank.ifsc }}</p>{% endif %}
+  {% if doc.upi_uri %}<div>{{ doc.upi_uri | qr }}<div class="muted">Scan to pay with any UPI app</div></div>{% endif %}
+  {% if tenant.terms is defined %}<p class="muted">{{ tenant.terms }}</p>{% endif %}
+</div>
+<table style="width:40%"><tbody class="tot">
+<tr><td>Taxable value</td><td class="n">{{ doc.taxable_cents | money(c) }}</td></tr>
+{% if doc.cgst_cents %}<tr><td>CGST</td><td class="n">{{ doc.cgst_cents | money(c) }}</td></tr><tr><td>SGST</td><td class="n">{{ doc.sgst_cents | money(c) }}</td></tr>{% endif %}
+{% if doc.igst_cents %}<tr><td>{% if doc.tax_regime == "non_gst" %}Tax{% else %}IGST{% endif %}</td><td class="n">{{ doc.igst_cents | money(c) }}</td></tr>{% endif %}
+{% if doc.round_off_cents %}<tr><td>Round off</td><td class="n">{{ doc.round_off_cents | money(c) }}</td></tr>{% endif %}
+<tr class="grand"><td>Total {{ c }}</td><td class="n">{{ doc.total_cents | money(c) }}</td></tr>
+</tbody></table></div>
+</body></html>

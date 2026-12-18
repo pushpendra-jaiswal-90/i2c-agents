@@ -1,0 +1,19 @@
+{
+  "_comment": "Cashfree Payments webhook PAYMENT_SUCCESS_WEBHOOK (2023-08-01 version). Amounts in rupees. Check against your account's sample payload.",
+  "filter_field": "type",
+  "filter_values": ["PAYMENT_SUCCESS_WEBHOOK"],
+  "rrn": "data.payment.bank_reference",
+  "amount": "data.payment.payment_amount",
+  "currency": "data.payment.payment_currency",
+  "status": "data.payment.payment_status",
+  "success_values": ["SUCCESS"],
+  "payer_vpa": "data.payment.payment_method.upi.upi_id",
+  "payer_name": "data.customer_details.customer_name",
+  "payee_vpa": "",
+  "note": "data.payment.payment_message",
+  "txn_ref": "data.order.order_id",
+  "date": "data.payment.payment_time",
+  "rail": "data.payment.payment_group",
+  "default_rail": "UPI",
+  "source_format": "upi"
+}

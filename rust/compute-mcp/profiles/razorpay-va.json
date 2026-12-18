@@ -1,0 +1,22 @@
+{
+  "_comment": "Razorpay Smart Collect: virtual_account.credited (NEFT/RTGS/IMPS into a customer's virtual account). Amounts in paise.",
+  "filter_field": "event",
+  "filter_values": ["virtual_account.credited"],
+  "rrn": "payload.bank_transfer.entity.utr",
+  "utr": "payload.bank_transfer.entity.utr",
+  "amount": "payload.bank_transfer.entity.amount",
+  "amount_minor": true,
+  "status": "",
+  "payer_name": "payload.bank_transfer.entity.payer_bank_account.name",
+  "payer_account": "payload.bank_transfer.entity.payer_bank_account.account_number",
+  "payer_ifsc": "payload.bank_transfer.entity.payer_bank_account.ifsc",
+  "virtual_account": "payload.virtual_account.entity.receivers.0.account_number",
+  "payer_vpa": "",
+  "payee_vpa": "",
+  "note": "payload.virtual_account.entity.description",
+  "txn_ref": "payload.virtual_account.entity.notes.invoice_id",
+  "date": "payload.payment.entity.created_at",
+  "rail": "payload.bank_transfer.entity.mode",
+  "default_rail": "NEFT",
+  "source_format": "bank_api"
+}

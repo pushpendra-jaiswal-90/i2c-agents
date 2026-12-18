@@ -1,0 +1,21 @@
+{
+  "_comment": "Razorpay webhooks: payment.captured and qr_code.credited (UPI). Amounts arrive in paise. Field names follow Razorpay's webhook payloads; check them against your account's webhook sample before going live.",
+  "filter_field": "event",
+  "filter_values": ["payment.captured", "qr_code.credited"],
+  "rrn": "payload.payment.entity.acquirer_data.rrn",
+  "utr": "payload.payment.entity.acquirer_data.rrn",
+  "amount": "payload.payment.entity.amount",
+  "amount_minor": true,
+  "currency": "payload.payment.entity.currency",
+  "status": "payload.payment.entity.status",
+  "success_values": ["captured"],
+  "payer_vpa": "payload.payment.entity.vpa",
+  "payer_name": "payload.payment.entity.notes.customer_name",
+  "payee_vpa": "",
+  "note": "payload.payment.entity.description",
+  "txn_ref": "payload.payment.entity.notes.invoice_id",
+  "date": "payload.payment.entity.created_at",
+  "rail": "payload.payment.entity.method",
+  "default_rail": "UPI",
+  "source_format": "upi"
+}

@@ -1,0 +1,23 @@
+{#- Default AP payment advice, sent to the vendor with each payment. Tenants override it (erp-ap put_document_template).
+    Context: tenant, vendor (name, account, ifsc), payment (end_to_end_id, utr, date, rail, currency, amount_cents),
+    lines (bill_no, bill_date, gross_cents, tds_cents, tds_section, other_deductions_cents, paid_cents). -#}
+{%- set c = payment.currency -%}
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Payment advice {{ payment.end_to_end_id }}</title>
+<style>
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#1a1a1a;margin:32px;font-size:13px}
+ h1{font-size:20px;margin:0;color:{{ tenant.brand_color | default("#1f4e79") }}}
+ table{border-collapse:collapse;width:100%;margin-top:16px} th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}
+ th{background:#f4f6f8} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums} .muted{color:#666}
+</style></head><body>
+<h1>Payment advice</h1>
+<p><strong>{{ tenant.name }}</strong> has paid <strong>{{ vendor.name }}</strong> {{ c }} {{ payment.amount_cents | money(c) }}
+ by {{ payment.rail }} on {{ payment.date }}.</p>
+<p class="muted">Reference {{ payment.end_to_end_id }}{% if payment.utr %} · UTR {{ payment.utr }}{% endif %} · to A/c {{ vendor.account }}{% if vendor.ifsc %} ({{ vendor.ifsc }}){% endif %}</p>
+<table><thead><tr><th>Your bill</th><th>Date</th><th class="n">Bill amount</th><th class="n">TDS</th><th class="n">Other deductions</th><th class="n">Paid</th></tr></thead><tbody>
+{% for l in lines %}<tr><td>{{ l.bill_no }}</td><td>{{ l.bill_date }}</td><td class="n">{{ l.gross_cents | money(c) }}</td>
+<td class="n">{{ l.tds_cents | money(c) }}{% if l.tds_section %} <span class="muted">({{ l.tds_section }})</span>{% endif %}</td>
+<td class="n">{{ l.other_deductions_cents | money(c) }}</td><td class="n">{{ l.paid_cents | money(c) }}</td></tr>{% endfor %}
+</tbody></table>
+<p class="muted">TDS deducted is deposited with the Income Tax Department and will appear in your Form 26AS.</p>
+</body></html>

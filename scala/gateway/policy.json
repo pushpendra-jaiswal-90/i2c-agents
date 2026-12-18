@@ -1,0 +1,73 @@
+{
+  "approval_thresholds": { "USD": 25000000, "EUR": 25000000, "INR": 2000000000, "default": 25000000 },
+  "agents": {
+    "cash-application": {
+      "allow": [
+        "bank-remittance/get_bank_items",
+        "bank-remittance/get_remittance",
+        "erp-ar/resolve_payer",
+        "erp-ar/get_open_items",
+        "scoring/match_payment",
+        "erp-ar/post_application"
+      ]
+    },
+    "invoicing": {
+      "allow": [
+        "erp-ar/list_invoices",
+        "erp-ar/get_invoice_document",
+        "erp-ar/get_document_template",
+        "documents/compute_invoice",
+        "documents/render_document"
+      ]
+    },
+    "template-admin": {
+      "allow": [
+        "documents/check_template",
+        "documents/get_default_template",
+        "documents/render_document",
+        "erp-ar/get_invoice_document",
+        "erp-ap/get_payment_advice",
+        "erp-ar/put_document_template",
+        "erp-ap/put_document_template",
+        "erp-ar/get_document_template",
+        "erp-ap/get_document_template"
+      ]
+    },
+    "ap-payments": {
+      "allow": [
+        "erp-ap/get_payables_due",
+        "erp-ap/propose_payment_run",
+        "erp-ap/release_payment_run",
+        "bank-remittance/validate_bank_id",
+        "payments/build_payment_file",
+        "erp-ap/record_payment_file",
+        "payments/parse_payment_status",
+        "erp-ap/apply_payment_status",
+        "bank-remittance/get_bank_items",
+        "erp-ap/apply_bank_debits",
+        "erp-ap/get_payment_advice",
+        "erp-ap/get_document_template",
+        "documents/render_document"
+      ]
+    },
+    "credit-risk": {
+      "allow": [
+        "erp-ar/get_customer_features",
+        "erp-ar/list_pending_orders",
+        "erp-ar/set_order_status",
+        "scoring/score_customers",
+        "scoring/assess_order"
+      ]
+    },
+    "payment-intake": {
+      "allow": ["bank-remittance/parse_statement"]
+    },
+    "collections": {
+      "allow": ["erp-ar/get_open_items"]
+    }
+  },
+  "write_tools": {
+    "erp-ar/post_application": { "amount_argument": "total_cents", "currency_argument": "currency" },
+    "erp-ap/release_payment_run": { "amount_argument": "total_cents", "currency_argument": "currency", "always_approve": true }
+  }
+}

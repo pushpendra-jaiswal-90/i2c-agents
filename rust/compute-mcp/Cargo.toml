@@ -1,0 +1,21 @@
+[package]
+name = "compute-mcp"
+version = "0.1.0"
+edition = "2024"
+
+# Compute-heavy MCP servers for the I2C prototype.
+# One binary, two servers: SERVER=bank-remittance or SERVER=scoring.
+
+[dependencies]
+rmcp = { version = "3.15.0", features = ["server", "macros", "transport-streamable-http-server", "schemars"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+axum = "0.8"
+anyhow = "1"
+roxmltree = "0.20"
+minijinja = { version = "2", features = ["loader"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+csv = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }

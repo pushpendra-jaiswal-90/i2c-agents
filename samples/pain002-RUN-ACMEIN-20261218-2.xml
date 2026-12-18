@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10"><CstmrPmtStsRpt><GrpHdr><MsgId>STS-RUN-ACMEIN-20261218-2</MsgId><CreDtTm>2026-12-18T18:00:00</CreDtTm></GrpHdr>
+<OrgnlGrpInfAndSts><OrgnlMsgId>RUN-ACMEIN-20261218-2</OrgnlMsgId><OrgnlMsgNmId>pain.001.001.09</OrgnlMsgNmId><GrpSts>PART</GrpSts></OrgnlGrpInfAndSts>
+<OrgnlPmtInfAndSts><TxInfAndSts><OrgnlEndToEndId>PAY-ACMEIN-20261218-2-1</OrgnlEndToEndId><TxSts>ACSC</TxSts><AcctSvcrRef>HDFCN52026121800000001</AcctSvcrRef></TxInfAndSts>
+<TxInfAndSts><OrgnlEndToEndId>PAY-ACMEIN-20261218-2-3</OrgnlEndToEndId><TxSts>RJCT</TxSts><StsRsnInf><Rsn><Cd>AC04</Cd></Rsn><AddtlInf>Closed account number</AddtlInf></StsRsnInf></TxInfAndSts>
+<TxInfAndSts><OrgnlEndToEndId>PAY-ACMEIN-20261218-2-2</OrgnlEndToEndId><TxSts>ACSC</TxSts><AcctSvcrRef>HDFCN52026121800000003</AcctSvcrRef></TxInfAndSts>
+<TxInfAndSts><OrgnlEndToEndId>PAY-ACMEIN-20261218-2-4</OrgnlEndToEndId><TxSts>ACSC</TxSts><AcctSvcrRef>HDFCN52026121800000004</AcctSvcrRef></TxInfAndSts></OrgnlPmtInfAndSts></CstmrPmtStsRpt></Document>

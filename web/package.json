@@ -1,0 +1,18 @@
+{
+  "name": "i2c-web",
+  "version": "0.3.0",
+  "private": true,
+  "description": "I2C operator console: Next.js in plain JavaScript, bound to the Scala API through a Scala.js client",
+  "scripts": {
+    "scalajs": "cd ../scala && sbt -batch webClient/fastLinkJS",
+    "scalajs:prod": "cd ../scala && sbt -batch webClient/fullLinkJS",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.5.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

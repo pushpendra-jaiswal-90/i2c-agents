@@ -1,0 +1,73 @@
+{
+  "BuyerDtls": {
+    "Addr1": "",
+    "Gstin": "27AABCK1234M1Z2",
+    "LglNm": "Kirana Mart Pvt Ltd",
+    "Loc": "Mumbai",
+    "Pin": 400001,
+    "Pos": "27",
+    "Stcd": "27"
+  },
+  "DocDtls": {
+    "Dt": "20/11/2026",
+    "No": "INV-IN-1001",
+    "Typ": "INV"
+  },
+  "ItemList": [
+    {
+      "AssAmt": 191880,
+      "CgstAmt": 17269.2,
+      "Discount": 0,
+      "GstRt": 18,
+      "HsnCd": "19041090",
+      "IgstAmt": 0,
+      "IsServc": "N",
+      "PrdDesc": "Breakfast Cereal 1kg",
+      "Qty": 468,
+      "SgstAmt": 17269.2,
+      "SlNo": "1",
+      "TotAmt": 191880,
+      "TotItemVal": 226418.4,
+      "Unit": "PCS",
+      "UnitPrice": 410
+    },
+    {
+      "AssAmt": 177600,
+      "CgstAmt": 4440,
+      "Discount": 0,
+      "GstRt": 5,
+      "HsnCd": "09021090",
+      "IgstAmt": 0,
+      "IsServc": "N",
+      "PrdDesc": "Green Tea 100 bags",
+      "Qty": 555,
+      "SgstAmt": 4440,
+      "SlNo": "2",
+      "TotAmt": 177600,
+      "TotItemVal": 186480,
+      "Unit": "BOX",
+      "UnitPrice": 320
+    }
+  ],
+  "SellerDtls": {
+    "Addr1": "Plot 7, MIDC Bhosari",
+    "Gstin": "27AAACA1234F1Z5",
+    "LglNm": "Acme Foods India Pvt Ltd",
+    "Loc": "Pune",
+    "Pin": 411026,
+    "Stcd": "27"
+  },
+  "TranDtls": {
+    "SupTyp": "B2B",
+    "TaxSch": "GST"
+  },
+  "ValDtls": {
+    "AssVal": 369480,
+    "CgstVal": 21709.2,
+    "IgstVal": 0,
+    "RndOffAmt": -0.4,
+    "SgstVal": 21709.2,
+    "TotInvVal": 412898
+  },
+  "Version": "1.1"
+}
