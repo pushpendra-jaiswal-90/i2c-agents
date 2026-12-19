@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { ActionLog, Badge, ErrorNote, Loading, Money, useAction, useLoad } from "@/components/ui";
 import { OverrideForm } from "@/components/risk";
@@ -29,6 +30,7 @@ function Orders() {
   const router = useRouter();
   const status = useSearchParams().get("status") || "";
   const orders = useLoad(() => I2C.orders(tenant, status || undefined), [tenant, status]);
+  const { can } = useWorkspace();
   const act = useAction();
   return (
     <div className="page wide">
@@ -41,7 +43,7 @@ function Orders() {
           </p>
         </div>
         <div className="actions">
-          <button disabled={!!act.busy} onClick={() => act.run("orders", () => I2C.decideOrders(tenant), orders.reload)}>
+          <button disabled={!can("operator") || !!act.busy} onClick={() => act.run("orders", () => I2C.decideOrders(tenant), orders.reload)}>
             {act.busy ? "Checking…" : "Credit-check new orders"}
           </button>
         </div>

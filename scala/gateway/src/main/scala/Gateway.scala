@@ -43,9 +43,15 @@ object Gateway:
     "keep-alive", "te", "trailer", "http2-settings", "x-agent-id", "x-run-id", "x-tenant-id")
   private val dropResponse = Set("content-length", "transfer-encoding", "connection", "keep-alive", ":status")
 
-  private def approvalOk(token: String, currency: String, amount: Long): Boolean =
+  private def approvalOk(server: String, args: ujson.Value)(token: String, currency: String, amount: Long): Boolean =
     Try(Using.resource(DriverManager.getConnection(dbUrl, dbUser, dbPass)) { c =>
-      val ps = c.prepareStatement("SELECT 1 FROM approvals WHERE token = ? AND currency = ? AND amount_cents = ?")
+      val (subject, field) = server match
+        case "erp-ap" => ("SELECT run_id FROM payment_runs WHERE tenant_id=? AND run_id=?", "run_id")
+        case "erp-ar" => ("SELECT case_id FROM cases WHERE tenant_id=? AND payment_ref=?", "payment_ref")
+        case _ => throw IllegalArgumentException("Unsupported approval subject")
+      val ps = c.prepareStatement(s"SELECT 1 FROM approvals WHERE token = ? AND currency = ? AND amount_cents = ? AND subject IN ($subject)")
+      ps.setString(4, args("tenant_id").str)
+      ps.setString(5, args(field).str)
       ps.setString(1, token); ps.setString(2, currency); ps.setLong(3, amount)
       ps.executeQuery().next()
     }).getOrElse(false)
@@ -55,7 +61,7 @@ object Gateway:
     Try(Using.resource(DriverManager.getConnection(dbUrl, dbUser, dbPass)) { c =>
       val ps = c.prepareStatement("INSERT INTO run_trace(run_id, agent, tenant_id, server, method, tool, arguments, decision, reason, http_status, latency_ms) VALUES (?,?,?,?,?,?,?::jsonb,?,?,?,?)")
       ps.setString(1, run.orNull); ps.setString(2, agent.orNull); ps.setString(3, tenant.orNull); ps.setString(4, server); ps.setString(5, method)
-      ps.setString(6, tool.orNull); ps.setString(7, args.map(_.render()).orNull); ps.setString(8, decision)
+      ps.setString(6, tool.orNull); ps.setString(7, args.map(a => ujson.Obj.from(a.obj.filterNot(_._1 == "approval_token")).render()).orNull); ps.setString(8, decision)
       ps.setString(9, reason.orNull); ps.setInt(10, status); ps.setInt(11, ms.toInt)
       ps.executeUpdate()
     }).failed.foreach(e => System.err.println(s"trace write failed: ${e.getMessage}"))
@@ -98,7 +104,7 @@ object Gateway:
         val id = msg.flatMap(m => Try(m("id")).toOption).getOrElse(ujson.Null)
 
         val decision =
-          if isCall then policy.decide(agent, tenant, path, tool.getOrElse(""), args.getOrElse(ujson.Obj()), approvalOk)
+          if isCall then policy.decide(agent, tenant, path, tool.getOrElse(""), args.getOrElse(ujson.Obj()), approvalOk(path, args.getOrElse(ujson.Obj())))
           else Decision.Allow
 
         decision match

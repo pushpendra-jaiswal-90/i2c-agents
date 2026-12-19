@@ -1,0 +1,11 @@
+{
+  "_comment": "PayU India server-to-server callback, sent as JSON. Amounts in rupees. Put the payment request id in udf1. Settlements come from PayU's settlement API or report, or from the bank statement.",
+  "id": "payu", "name": "PayU", "signature": "i2c",
+  "event_field": "status", "amount_minor": false, "default_currency": "INR",
+  "kinds": {
+    "captured": { "events": ["success"],
+      "fields": { "id": "mihpayid", "amount": "amount", "currency": "currency", "request_ref": "udf1|txnid", "method": "mode", "utr": "bank_ref_num" } },
+    "failed": { "events": ["failure", "failed"],
+      "fields": { "id": "mihpayid", "amount": "amount", "currency": "currency", "request_ref": "udf1|txnid", "error": "error_Message" } }
+  }
+}

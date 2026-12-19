@@ -87,8 +87,8 @@ docker compose run --rm agent intake channels --tenant acme-in            # webh
 docker compose run --rm agent intake simulate --tenant acme-in --channel razorpay      # a signed test UPI payment
 docker compose run --rm agent intake simulate --tenant acme-in --channel swift         # an incoming pacs.008
 docker compose run --rm cli -t acme-in payments                           # what was detected, and what happened
-docker compose run --rm cli -t acme-in automode --auto off --by "AR lead" # or --threshold 0.95; audited
-docker compose run --rm cli -t acme-in confirm CASE-acme-in-... --by "AR lead"   # post a suggested match
+docker compose run --rm cli -t acme-in automode --auto off # or --threshold 0.95; audited
+docker compose run --rm cli -t acme-in confirm CASE-acme-in-...   # post a suggested match
 docker compose run --rm cli -t acme-in audit --limit 30
 ```
 
@@ -96,13 +96,96 @@ In the console: **Detected payments** (auto mode switch and threshold, payments 
 channels, audit trail). Files that were already in an inbox when detection started (the demo data, synthetic tenants)
 are a baseline: `cash run` still reads them, and detection reacts to what arrives afterwards.
 
-## Run it
+## Workspaces and authorization
 
-You need Docker Desktop (or Docker Engine with Compose v2). Every build runs inside containers.
+Each CA practice or enterprise has its own deployment, PostgreSQL instance, private network and file directory. Within a workspace, each client company is identified by the existing `tenant_id`. Use a different Compose project name, hostname, port, database password and credentials for each workspace. A company filter controls access inside a firm. It does not create a separate database for each client.
+
+### Individual CA
+
+Generate credentials once for a **new** workspace. Save the key in a password manager. The key opens every client company in this workspace, so never share it across practices.
 
 ```bash
-docker compose up -d --build                         # first build takes a few minutes; seeds both tenants (first time only)
-open http://localhost:3000                           # the console
+umask 077
+(set -C; printf 'I2C_NAME=Priya Shah\nI2C_KEY=%s\nI2C_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$HOME/.i2c-priya.env")
+docker compose --env-file "$HOME/.i2c-priya.env" -p priya up -d --build
+```
+
+Open http://localhost:3000, enter the value of `I2C_KEY`, then choose **Onboard a company**. You can work across clients, confirm matches, approve your own drafts and release payments. You still review financial approvals explicitly. No extra accounts, admin token or repeated name entry are required.
+
+### Enterprise
+
+Use `I2C_USERS` instead of `I2C_KEY`. In a separate private env file, put the JSON array on one line, using a fresh `openssl rand -hex 32` for each placeholder. Assign one identity per person. Company IDs can be assigned before onboarding.
+
+```dotenv
+I2C_PORT=3001
+I2C_DB_PASSWORD=<database-password>
+I2C_USERS='[{"name":"Anita","role":"manager","companies":["*"],"key":"<key1>"},{"name":"Dev","role":"operator","companies":["north"],"key":"<key2>"},{"name":"Mira","role":"approver","companies":["north"],"key":"<key3>"},{"name":"Ravi","role":"treasury","companies":["north"],"key":"<key4>"}]'
+```
+
+Run `docker compose --env-file "$HOME/.i2c-firm.env" -p firm up -d --build`. The API rejects missing or mixed offering configuration, duplicate keys and duplicate user names. Use the same env file and project for subsequent commands. Keep credentials out of the shell environment when switching projects because exported variables override env files. Remove or rotate keys and recreate the API service to revoke access. Avoid reusing a key for another identity.
+
+| Role | Allowed within assigned companies |
+|---|---|
+| viewer | Read records and audit history, preview templates, check hypothetical orders |
+| operator | Viewer actions plus bank uploads, cash processing, match confirmation, proposals, reconciliation, risk scoring and order decisions |
+| approver | Viewer actions plus receipt and payment approvals and credit overrides |
+| treasury | Viewer actions plus posting approved receipts and releasing approved payments |
+| manager | Viewer actions plus bank accounts, imports, settings, secret rotation, scoring and template publication. Only a manager with `["*"]` can create companies |
+
+The browser uses a 12-hour opaque HttpOnly session held by one Next.js process. Restarting it signs users out. For remote use, terminate HTTPS on a dedicated hostname, preserve the Host header and set `I2C_SECURE_COOKIE=true`. The CLI and API accept `Authorization: Bearer <key>`. Set `I2C_KEY` in the standalone CLI environment or `I2C_CLI_KEY` for a Compose enterprise CLI invocation. The server supplies actor names regardless of legacy `--by` values.
+
+Only the web port is published, bound to loopback. Keep Docker access, internal services and the direct agent CLI restricted to trusted infrastructure operators. They have database access outside the console role checks. Platform administration uses a separate optional `I2C_ADMIN_TOKEN`. Bank callbacks continue using signed webhooks.
+
+**Upgrading an existing installation**. Keep the existing project name, database password and database volume. Back up PostgreSQL first. Set `I2C_DATA_DIR=./data` to retain the original file location, or move files to a dedicated directory before startup. New projects default to `./data/<project>/`. Never point two deployments at the same directory. The examples below use paths relative to the workspace data root.
+
+## Payment requests, settlement and cross-border routes
+
+**Request payment on an invoice.** From the invoice list (*Request payment*), the **Payment requests** page or
+`i2c request create`. The request offers every mode that is legal and available for that payer, currency and amount:
+UPI intent and QR, virtual account, NEFT/RTGS/IMPS, SEPA (Instant), SWIFT (OUR charges, purpose code for India),
+rupee vostro (SRVA), CIPS, and card or local collection through each connected processor (Razorpay, Cashfree, PayU
+for acme-in; Stripe, PayPal, Adyen for acme-us; more by adding a JSON profile in `config/processor-profiles/`).
+The payer gets a link to a public pay page (`/pay/<tenant>/<token>`).
+
+**Payment and settlement status.** Payment status follows the invoice: `compliance_review`, `open`, `partially_paid`,
+`paid`, `expired`, `cancelled`, `refunded`. Settlement status follows the money: `none`, `pending` (captured at the
+processor), `settled` (processor payout, fees shown) and `in_bank` (the payout credit was found in a bank statement by
+UTR or processor name, during `cash run`). Processor webhooks arrive signed at `POST /api/collect/<tenant>/<processor>`
+and are deduplicated. Cash, cheque or any offline payment can be settled by hand (`i2c settle`), and it is audited.
+
+**Cross-border routes.** `i2c route` and the **Routes** page check a corridor against sanctions regimes (UN, US OFAC,
+EU, UK, Switzerland, Japan, Canada, Australia, India), listed parties (by name and by BIC), sanctioned regions, SWIFT
+reach, card networks and processor coverage. Verdicts: `available`, `needs_review`, `needs_license`, `prohibited`,
+`unavailable`. Examples: US to Russia in USD needs a compliance review (cards and most processors don't serve
+Russia; SPFS is prohibited under EU/UK/CH rules and a secondary-sanctions risk otherwise); any payment to a listed
+bank such as Sberbank is prohibited; India to Russia in INR can go through a rupee vostro account (SRVA); US to
+Iran or Crimea is prohibited unless a license reference is given (then `needs_license`). An indirect route through a
+correspondent is never better than `needs_review`, and the engine never suggests hiding the real destination.
+A prohibited route can't get a payment request, and the AP payment run leaves out vendors whose route is
+prohibited, or needs review until a person records a clearance (`i2c route-clear`). The rules live in
+`rust/compute-mcp/rules/corridors.json` (as of 2026-12-18) and can be overridden per key in `config/corridors/`.
+This is a screening aid, not legal advice: a compliance officer owns the final call, and the listed-party sample is
+not a full sanctions list.
+
+```bash
+docker compose run --rm cli route --from US --to RU --currency USD --amount 10000
+docker compose run --rm cli route --from IN --to RU --currency INR --amount 500000
+docker compose run --rm cli -t acme-in request create INV-IN-1014
+docker compose run --rm cli -t acme-in request simulate REQ-... --kind captured    # then settled, bank_credit
+docker compose run --rm cli -t acme-in requests
+docker compose run --rm cli -t acme-in settle INV-IN-1015 --amount 1000 --method cheque --reference 004512 --by "AR lead"
+docker compose run --rm cli -t acme-in route-clear --vendor V-RU --by "Compliance" --note "end user checked"
+```
+
+## Run it
+
+Docker Desktop or Compose v2 builds the services. The following starts an isolated demo with sample companies and the bank simulator. Keep these settings out of real workspaces.
+
+```bash
+export COMPOSE_PROJECT_NAME=i2cdemo I2C_DEMO=true
+export I2C_KEY="$(openssl rand -hex 32)" I2C_ADMIN_TOKEN="$(openssl rand -hex 32)"
+docker compose --profile demo up -d --build
+open http://localhost:3000
 ```
 
 ### The console
@@ -122,7 +205,6 @@ open http://localhost:3000                           # the console
 | Onboard a company | Company (GSTIN check digit, PAN inside the GSTIN), bank account, then customers, open invoices, vendors and bills from CSV. Each file is checked in the browser with the import's own rules before anything is sent |
 
 Rendered documents are shown in a sandboxed frame with scripts disabled, because templates are written by tenants.
-The console has **no sign-in yet** (the admin pages have a shared token, nothing per person). Keep it on localhost, or put it behind your own SSO proxy, until authentication is added.
 
 How the binding works: `scala/shared` holds the API's case classes. The JVM API serialises them with upickle, and the
 Scala.js client deserialises the same classes in the browser, so a renamed field breaks the build on both sides
@@ -130,10 +212,42 @@ instead of breaking a page. React receives plain JavaScript objects and Promises
 `scala/web-client/src/main/scala/i2c/web/Client.scala`). Money formatting (lakh and crore for rupees) runs in
 the same Scala code on the server and in the browser.
 
+### Collections and AP replies
+
+Open **Collections** in a company. The dashboard shows outstanding invoices and customer credit bands. Filter by AP response or overdue status, or use **Paid history** to review past conversations. The KPIs cover the whole company, independent of filters. Payment timing uses the recorded paid date against the invoice due date for three consecutive 30-day periods. Outreach counts reminders created in the same 90 days with a sender confirmation, provider acceptance or AP response.
+
+1. Select **Review & contact** and inspect the invoice history. Under **Next order risk**, enter a proposed amount in company currency. The existing credit engine evaluates the order without placing it. Missed commitments and unresolved disputes appear separately for human review. Unverified AP replies never change automatic credit decisions.
+2. Individual owners and enterprise operators can edit the customer’s AP contact. Saving it closes pending links for that customer. Save an international number and confirm permission before using WhatsApp.
+3. Choose **Contact AP**, review the suggested English or Hinglish wording, then prepare a reminder. Email can open your mail app. WhatsApp opens a prepared chat. For voice, record and preview up to one minute locally, then choose WhatsApp on the device share sheet or attach the downloaded recording. Verify the recipient and include the private link. Mark external sends manually with **I sent it**.
+4. AP can use the private link once within 14 days to propose a payment date, provide a payment reference or report a dispute. Anyone holding it can view the issuer, invoice identifier, due date and balance. No login is required. A reply closes other outstanding links for that invoice. The API checks the current amount, currency and due date. Reconcile payments through the normal bank workflow.
+5. Refresh contact history to see the reply. Disabling a link prevents further responses. A sent message cannot be recalled.
+
+Set `I2C_PUBLIC_URL` to the externally reachable HTTPS console origin for your workspace. A localhost link is only useful on that computer. For optional direct email via [Resend](https://resend.com/docs/api-reference/emails/send-email), also set `RESEND_API_KEY` and `I2C_EMAIL_FROM` on the API to a valid sending identity. Recreate the API after configuration. Direct sending requires confirmation and uses the saved contact. All companies in the workspace share that sender. Provider acceptance does not confirm delivery. Check the provider before retrying an unknown or stalled submission. No automatic campaigns or background WhatsApp sends run.
+
+### AR marketplace
+
+Open a company and choose **AR marketplace**. All listings, quotes and service shortlists belong to that company.
+
+| Window | Eligible balance | Quote |
+|---|---|---|
+| AR purchase | Supplier’s open invoice before its due date | Net proceeds after the funder’s discount and fees |
+| AP financing | Buyer’s approved, unmatured supplier bill | Net early payment to the supplier for the same receivable, subject to supplier consent |
+| Refinancing | Approved bill, including an overdue bill | Total repayment including fees and a later repayment date |
+| AR services | Company-maintained directory of CAs, collections, reconciliation and dispute providers | Search and compare contact details and pricing, then shortlist providers |
+
+Verified suppliers and bills outside active payment runs are required for the two buyer workflows. A single bill cannot appear in both at once. An individual CA can perform every step. In enterprise mode, operators list balances, invite funders, withdraw listings and shortlist services. Approvers select quotes. Managers maintain the provider directory.
+
+1. Choose **List privately**, name the funder and generate an invitation. Copy the link before closing the drawer. No invitation is sent automatically.
+2. Share each link only with its intended recipient. The URL fragment carries a bearer key. Anyone holding it can see the financing type, currency, balance and due date and submit one offer within seven days. The funder name is supplied by the inviter. The link does not verify the recipient’s identity. For external use, the console must be reachable over HTTPS.
+3. The recipient opens the funder window without a workspace login. Quote amounts include all fees. Refresh offers, compare amounts, expiry and repayment dates, then confirm a preference. Changed balances and expired offers cannot be selected.
+4. Selection closes the listing to further quotes. It does not reserve funds, block subsequent payment runs, obtain supplier consent, transfer ownership, change a creditor, or post any ledger entries. Complete due diligence and execution separately. The directory has no external registry or automated engagement.
+
+The API migration adds marketplace tables and a live eligibility view on startup. The workspace smoke test covers the three financing flows, single-use invitations, company isolation and service shortlisting.
+
 ### Admin console
 
 `http://localhost:3000/admin` (also **Admin** at the top right). It asks for the admin token: `ADMIN_TOKEN` on the api
-service, which Compose sets from `I2C_ADMIN_TOKEN` (default `local-admin`; set your own anywhere but your laptop). The
+service, which Compose sets from `I2C_ADMIN_TOKEN` (disabled by default). The
 token stays in that browser tab only and is sent only on `/api/admin/*` calls. With no `ADMIN_TOKEN` the admin API is off.
 
 | Page | What it shows |
@@ -161,24 +275,24 @@ It talks to `http://localhost:3000` (the console forwards `/api`); change it wit
 with `-t` or `I2C_TENANT`; admin commands need `--admin-token` or `I2C_ADMIN_TOKEN`. Every command takes `--json`.
 
 ```bash
-export I2C_TENANT=acme-in I2C_ADMIN_TOKEN=local-admin
+export I2C_TENANT=acme-in
 i2c tenants
 i2c summary
 i2c attention                                        # what needs a person, most critical first
 i2c cash run                                         # cash application on new bank files
 i2c receipts --status awaiting_approval
 i2c receipt CASE-acme-in-UTIBR52026121500000110      # how it was matched and why
-i2c approve CASE-acme-in-UTIBR52026121500000110 --by "Priya Nair (CFO)" && i2c cash resume
+i2c approve CASE-acme-in-UTIBR52026121500000110 && i2c cash resume
 i2c bank upload ./statement-camt053.xml
 i2c -t synth-in customers --credit high --sort exposure
 i2c -t synth-in customer SYNTHI-C00160
 i2c -t synth-in check-order SYNTHI-C00160 5L         # amounts: 500000, 5,00,000, 5L, 2.5Cr, 250k, 1.2M
 i2c -t synth-in orders --status held
-i2c -t synth-in override SYNTHI-SO-0002359 --to approved --by "Priya Nair"
+i2c -t synth-in override SYNTHI-SO-0002359 --to approved
 i2c score && i2c decide-orders                       # credit-risk agent
 i2c payables bills
 i2c payables propose --as-of 2026-12-31 --execution-date 2026-12-18
-i2c payables approve RUN-ACMEIN-20261218-3 --by CFO
+i2c payables approve RUN-ACMEIN-20261218-3
 i2c payables release --execution-date 2026-12-18
 i2c onboard create-tenant --id kirti-foods --name "Kirti Foods Pvt Ltd" --gstin 27AAPFU0939F1ZV \
     --address "12 MG Road" --city Pune --pin 411001 --state-code 27
@@ -306,7 +420,7 @@ docker compose run --rm agent evaluate
 Expected: `AR fully correct: 100.0% of 40 receipts` (100% of rupees and of dollars), `AP fully correct: 100.0% of 7 checks`,
 `RELEASE GATE: PASS`. The gate is 95% of receipts and 95% of the money in each currency.
 
-Look inside (Postgres is on port 5433, user and password `i2c`):
+Inspect the private PostgreSQL service from Compose.
 
 ```bash
 docker compose exec postgres psql -U i2c -c "select tenant_id, payment_ref, rail, source_format, exception_type, status from cases order by 1,2"
@@ -315,7 +429,7 @@ docker compose exec postgres psql -U i2c -c "select payment_id, vendor_id, rail,
 docker compose exec postgres psql -U i2c -c "select tenant_id, agent, server, tool, decision, reason from run_trace order by id desc limit 20"
 ```
 
-The `seed` step runs on every `docker compose up` but only fills an empty database, so restarts keep onboarded
+The `seed` step runs with the `demo` profile but only fills an empty database, so restarts keep onboarded
 companies, synthetic tenants and approvals. `docker compose run --rm agent seed reset` wipes all data and seeds the two
 demo tenants again (do this before `evaluate` if you want the gold-set numbers from a clean start).
 `docker compose down -v` removes everything.
@@ -330,7 +444,7 @@ before `docker compose run`. The model only explains. Matching, thresholds and p
 - **Tenant isolation.** Every agent run carries `X-Tenant-Id`. The gateway refuses a call that names another tenant
   (`tenant_mismatch`) or none (`tenant_required`). The ERP servers filter every query by tenant, and file inboxes and outboxes are per tenant.
 - **Approval thresholds per currency** (`scala/gateway/policy.json`): USD 250,000, EUR 250,000, INR ₹2 crore.
-  A token covers one currency and one exact amount.
+  A token covers a company, receipt or payment run, currency and exact amount.
 - **Every AP payment run needs a named approver**, whatever the amount (`always_approve`).
 - **Vendors are left out of a run** when their bank details changed and were not verified by call-back, or when the bill is on hold.
 - Payment files are built only after every IFSC, BIC, IBAN and VPA passes validation.
@@ -364,6 +478,8 @@ payment is rejected by the bank (AC04, closed account), and the bill reopens for
 
 ## Tests
 
+Run `cd scala && sbt api/test gateway/test webClient/fastLinkJS`, then build the console with `npm ci && npm run build` from `web/`. From the repository root, `bash tests/workspace.sh` checks the console and API with disposable PostgreSQL and local ports 18909 and 18910.
+
 ```bash
 cd rust/compute-mcp && cargo test     # 49 tests: parsers, validators, matcher, GST, templates, pain.001/002, risk
 cd rust/i2c-cli && cargo test         # 6 tests: amounts people type, lakh/crore formatting, query strings
@@ -378,7 +494,6 @@ This is how the suites above were run end to end.
 
 ## Not built yet
 
-Sign-in and roles for the console (admin is one shared token), editing the gateway policy from the admin console, live connections to real banks and providers (SFTP pull, bank API polling, each provider's onboarding; webhooks and the inbox are built), the case MCP server, the collections,
+SSO, self-service enterprise user management, editing the gateway policy from the admin console, live connections to real banks and providers (processor webhooks are built; merchant accounts with each processor are not), a full sanctions list feed (OFAC SDN, EU, UK, UN) for screening (SFTP pull, bank API polling, each provider's onboarding; webhooks and the inbox are built), the case MCP server, the collections,
 deductions and invoice-quality agents, the orchestrator and event bus, IRP submission of the e-invoice JSON.
-Churn and credit weights are hand-set and tested on synthetic data only; outreach (emails, WhatsApp reminders) for
-the recommended actions is not sent anywhere yet. Onboarding has no Tally or Zoho connector yet (CSV export only).
+Churn and credit weights are hand-set and tested on synthetic data only. Onboarding has no Tally or Zoho connector yet (CSV export only).

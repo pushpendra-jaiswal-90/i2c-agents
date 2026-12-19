@@ -39,7 +39,7 @@ final case class Policy(
             val amount = obj.get(w.amountArg).flatMap(_.numOpt).map(_.toLong).getOrElse(Long.MaxValue)
             val ccy = w.currencyArg.flatMap(obj.get).flatMap(_.strOpt).getOrElse("default")
             val limit = threshold(ccy)
-            if dryRun || (!w.alwaysApprove && amount <= limit) then Decision.Allow
+            if !w.alwaysApprove && (dryRun || amount <= limit) then Decision.Allow
             else
               obj.get("approval_token").flatMap(_.strOpt) match
                 case Some(t) if approvalOk(t, ccy, amount) => Decision.Allow

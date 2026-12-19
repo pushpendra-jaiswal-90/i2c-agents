@@ -140,6 +140,8 @@ object IntakeApi:
       case None => throw Api.HttpError(404, "unknown_channel", s"no channel $channel for $t")
       case Some((kind, _, _, _, _)) if kind == "upload" || kind == "h2h_sftp" =>
         throw Api.HttpError(404, "not_a_webhook", s"$channel is a $kind channel, not a webhook")
+      case Some((kind, profile, _, _, _)) if kind == "processor" =>
+        throw Api.HttpError(404, "processor_channel", s"$channel is a payment processor: it posts to /api/collect/$t/${profile.getOrElse("")}")
       case Some((_, _, _, _, false)) => throw Api.HttpError(403, "channel_disabled", s"$channel is disabled")
       case Some((_, profile, scheme, secret, true)) =>
         Intake.verify(scheme, secret, body, header, java.time.Instant.now().getEpochSecond) match

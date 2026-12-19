@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { ActionLog, Amounts, Badge, ErrorNote, Loading, Money, useAction, useLoad } from "@/components/ui";
 
@@ -20,6 +21,7 @@ export default function Attention() {
   const data = useLoad(() => I2C.attention(tenant), [tenant]);
   const [sev, setSev] = useState("");
   const [kind, setKind] = useState("");
+  const { can } = useWorkspace();
   const act = useAction();
   const d = data.data;
   const items = (d?.items || []).filter((i) => (!sev || i.severity === sev) && (!kind || i.kind === kind));
@@ -35,10 +37,10 @@ export default function Attention() {
           </p>
         </div>
         <div className="actions">
-          <button disabled={!!act.busy} onClick={() => act.run("score", () => I2C.scoreCustomers(tenant), data.reload)}>
+          <button disabled={!can("operator","manager") || !!act.busy} onClick={() => act.run("score", () => I2C.scoreCustomers(tenant), data.reload)}>
             {act.busy === "score" ? "Scoring…" : "Re-score customers"}
           </button>
-          <button className="secondary" disabled={!!act.busy} onClick={() => act.run("orders", () => I2C.decideOrders(tenant), data.reload)}>
+          <button className="secondary" disabled={!can("operator") || !!act.busy} onClick={() => act.run("orders", () => I2C.decideOrders(tenant), data.reload)}>
             {act.busy === "orders" ? "Checking…" : "Credit-check new orders"}
           </button>
         </div>

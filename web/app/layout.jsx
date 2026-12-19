@@ -1,3 +1,4 @@
+import AccessGate from "@/components/workspace";
 import Link from "next/link";
 import "./globals.css";
 
@@ -14,10 +15,10 @@ export default function RootLayout({ children }) {
           <Link href="/" className="brand">
             I2C <span>console</span>
           </Link>
-          <span className="top-note">Agents post through the MCP gateway. Large amounts and every payment run wait for a named approver.</span>
+
           <Link href="/admin" className="top-link">Admin</Link>
         </header>
-        <main>{children}</main>
+        <main><AccessGate>{children}</AccessGate></main>
       </body>
     </html>
   );

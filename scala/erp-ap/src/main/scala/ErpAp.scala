@@ -63,9 +63,12 @@ object ApTools:
   val proposePaymentRun: McpSyncTool = tool("propose_payment_run",
     "Propose payment runs (one per currency) for bills due by as_of: group by vendor, deduct TDS at the vendor's section rate on the taxable value, " +
       "choose the rail (RTGS from ₹2 lakh, NEFT below, UPI for VPA-only vendors, SWIFT abroad). Vendors whose bank details are unverified, or missing, " +
-      "and bills on hold are left out with a reason. Writes draft runs only: no money moves until a named approver releases the run.",
-    schema("tenant_id" -> str, "as_of" -> str, "execution_date" -> str)("tenant_id", "as_of", "execution_date")) { a =>
+      "and bills on hold are left out with a reason. blocked_vendors (from the agent's route and sanctions check) are left out with their reason. " +
+      "Writes draft runs only: no money moves until a named approver releases the run.",
+    schema("tenant_id" -> str, "as_of" -> str, "execution_date" -> str,
+      "blocked_vendors" -> arr(JMap.of("type", "object", "properties", JMap.of("vendor_id", str, "reason", str))))("tenant_id", "as_of", "execution_date")) { a =>
     val tenant = a.tenant
+    val blocked: Map[String, String] = if a.has("blocked_vendors") then a.list("blocked_vendors").map(x => x.str("vendor_id") -> x.str("reason")).toMap else Map.empty
     Db.tx { c =>
       val acct = Db.ps(c, "SELECT account_id FROM tenant_bank_accounts WHERE tenant_id=? AND is_default_for_payments", tenant).executeQuery()
       if !acct.next() then throw ToolError("no_payment_account", s"$tenant has no default bank account for payments")
@@ -74,7 +77,8 @@ object ApTools:
       val excluded = List.newBuilder[JMap[String, Object]]
       val payable = bills.filter { b =>
         val why =
-          if b.status != "approved" then Some(s"bill is ${b.status}")
+          if blocked.contains(b.vendorId) then Some(blocked(b.vendorId))
+          else if b.status != "approved" then Some(s"bill is ${b.status}")
           else if !b.verified then Some("vendor bank details changed and not yet verified by call-back")
           else if b.account.isEmpty && b.vpa.isEmpty then Some("vendor has no bank account or VPA")
           else None

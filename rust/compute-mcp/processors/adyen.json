@@ -1,0 +1,14 @@
+{
+  "_comment": "Adyen standard webhooks: a batch in notificationItems. Amounts in minor units. success=false turns an AUTHORISATION into a failure. Payouts to your bank come in Adyen's settlement detail report, or show on the bank statement.",
+  "id": "adyen", "name": "Adyen", "signature": "i2c",
+  "event_field": "eventCode", "amount_minor": true, "default_currency": "EUR",
+  "items": "notificationItems", "item_prefix": "NotificationRequestItem", "success_field": "success",
+  "kinds": {
+    "captured": { "events": ["AUTHORISATION", "CAPTURE"],
+      "fields": { "id": "pspReference", "amount": "amount.value", "currency": "amount.currency", "request_ref": "merchantReference", "method": "paymentMethod" } },
+    "failed": { "events": ["CAPTURE_FAILED"],
+      "fields": { "id": "pspReference", "amount": "amount.value", "currency": "amount.currency", "request_ref": "merchantReference", "error": "reason" } },
+    "refunded": { "events": ["REFUND"],
+      "fields": { "id": "pspReference", "payment_id": "originalReference", "amount": "amount.value", "currency": "amount.currency", "request_ref": "merchantReference" } }
+  }
+}

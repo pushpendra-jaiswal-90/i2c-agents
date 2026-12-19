@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
-import { Badge, Drawer, ErrorNote, Kpi, Loading, Money, useAction, useLoad, useName } from "@/components/ui";
+import { Badge, Drawer, ErrorNote, Kpi, Loading, Money, useAction, useLoad } from "@/components/ui";
 
 const kindLabel = {
   upi_psp: "UPI provider webhook",
@@ -109,7 +110,7 @@ export default function DetectedPayments() {
 }
 
 function AutoModePanel({ tenant, settings, onSaved }) {
-  const [name, setName] = useName("i2c.approver");
+  const { name, can } = useWorkspace();
   const [threshold, setThreshold] = useState(settings.minConfidence.toFixed(2));
   const act = useAction();
   useEffect(() => setThreshold(settings.minConfidence.toFixed(2)), [settings.minConfidence]);
@@ -129,9 +130,9 @@ function AutoModePanel({ tenant, settings, onSaved }) {
       </div>
       <form className="automode-row" onSubmit={(e) => { e.preventDefault(); save({ minConfidence: threshold }); }}>
         <label>
-          Your name <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Needed for the audit trail" required minLength={2} />
+          Your name <strong>{name}</strong>
         </label>
-        <button type="button" className={settings.autoPost ? "secondary" : ""} disabled={!!act.busy || name.trim().length < 2}
+        <button type="button" className={settings.autoPost ? "secondary" : ""} disabled={!can("manager") || !!act.busy}
           onClick={() => save({ autoPost: !settings.autoPost })}>
           {settings.autoPost ? "Turn auto mode off" : "Turn auto mode on"}
         </button>
@@ -139,11 +140,11 @@ function AutoModePanel({ tenant, settings, onSaved }) {
           Confidence threshold{" "}
           <input type="number" min="0.5" max="1" step="0.01" value={threshold} onChange={(e) => setThreshold(e.target.value)} style={{ width: 80 }} />
         </label>
-        <button type="submit" className="secondary" disabled={!!act.busy || name.trim().length < 2 || errors.length > 0 || Number(threshold) === settings.minConfidence}>
+        <button type="submit" className="secondary" disabled={!can("manager") || !!act.busy || errors.length > 0 || Number(threshold) === settings.minConfidence}>
           Save threshold
         </button>
         <label className="check">
-          <input type="checkbox" checked={settings.watchInbox} disabled={!!act.busy || name.trim().length < 2}
+          <input type="checkbox" checked={settings.watchInbox} disabled={!can("manager") || !!act.busy}
             onChange={(e) => save({ watchInbox: e.target.checked })} /> Watch the bank inbox
         </label>
       </form>
@@ -154,12 +155,11 @@ function AutoModePanel({ tenant, settings, onSaved }) {
 }
 
 function Channels({ tenant, channels }) {
-  const [name] = useName("i2c.approver");
+  const { name, can } = useWorkspace();
   const [secret, setSecret] = useState(null);
   const act = useAction();
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const rotate = (c) => {
-    I2C.setAdminToken(window.sessionStorage.getItem("i2c-admin-token") || "");
     act.run(`rotate-${c}`, () => I2C.rotateSecret(tenant, c, name), (r) => setSecret(r));
   };
   return (
@@ -167,7 +167,7 @@ function Channels({ tenant, channels }) {
       <h2>Channels</h2>
       <p className="muted small">
         Each sender signs its requests with the channel’s secret; unsigned, wrongly signed or replayed requests are refused and logged.
-        Rotating a secret needs the admin token (sign in on the Admin page first) and shows the new secret once.
+        Only an individual owner or enterprise manager can rotate a secret. The new secret is shown once.
       </p>
       <ErrorNote error={act.error} />
       {secret ? (
@@ -188,7 +188,7 @@ function Channels({ tenant, channels }) {
               <td className="mono small">{c.webhookPath ? `POST ${origin}${c.webhookPath}` : c.kind === "h2h_sftp" ? "data/inbox/" + tenant + "/" : "Bank files page"}</td>
               <td>
                 {c.webhookPath ? (
-                  <button className="link" disabled={!!act.busy || name.trim().length < 2} onClick={() => rotate(c.channelId)}>Rotate secret</button>
+                  <button className="link" disabled={!can("manager") || !!act.busy} onClick={() => rotate(c.channelId)}>Rotate secret</button>
                 ) : null}
               </td>
             </tr>
@@ -233,7 +233,7 @@ function AuditTrail({ tenant, subject }) {
 }
 
 function PaymentDrawer({ tenant, p, onClose, onChanged }) {
-  const [name, setName] = useName("i2c.approver");
+  const { name, can } = useWorkspace();
   const act = useAction();
   return (
     <Drawer title={p.paymentRef} onClose={onClose}>
@@ -252,8 +252,8 @@ function PaymentDrawer({ tenant, p, onClose, onChanged }) {
           act.run("confirm", () => I2C.confirmCase(tenant, p.caseId, name), async () => { await onChanged(); onClose(); });
         }}>
           <p>Auto mode was off when this payment arrived. Check the match on the Receipts page, then confirm it to post.</p>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" required minLength={2} />
-          <button disabled={!!act.busy}>{act.busy ? "Posting…" : "Confirm and post"}</button>
+          <strong>{name}</strong>
+          <button disabled={!can("operator") || !!act.busy}>{act.busy ? "Posting…" : "Confirm and post"}</button>
         </form>
       ) : null}
       {p.caseId ? <p><a href={`/t/${tenant}/receipts?case=${encodeURIComponent(p.caseId)}`}>Open the receipt</a></p> : null}

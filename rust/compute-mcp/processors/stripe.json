@@ -1,0 +1,19 @@
+{
+  "_comment": "Stripe events (Checkout, PaymentIntents, refunds, payouts). Amounts in the currency's minor unit; currency arrives lower-case. Payouts carry no per-payment list: they are matched to payments by amount, or by the balance-transaction report.",
+  "id": "stripe", "name": "Stripe", "signature": "stripe",
+  "event_field": "type", "amount_minor": true, "default_currency": "USD",
+  "kinds": {
+    "captured": { "events": ["payment_intent.succeeded", "checkout.session.completed"],
+      "fields": { "id": "data.object.payment_intent|data.object.id", "amount": "data.object.amount_received|data.object.amount_total", "currency": "data.object.currency",
+                  "request_ref": "data.object.metadata.request_id|data.object.client_reference_id", "method": "data.object.payment_method_types.0" } },
+    "failed": { "events": ["payment_intent.payment_failed"],
+      "fields": { "id": "data.object.id", "amount": "data.object.amount", "currency": "data.object.currency",
+                  "request_ref": "data.object.metadata.request_id", "error": "data.object.last_payment_error.message" } },
+    "refunded": { "events": ["charge.refunded"],
+      "fields": { "id": "data.object.id", "payment_id": "data.object.payment_intent", "amount": "data.object.amount_refunded", "currency": "data.object.currency",
+                  "request_ref": "data.object.metadata.request_id" } },
+    "settled": { "events": ["payout.paid"],
+      "fields": { "id": "data.object.id", "amount": "data.object.amount", "currency": "data.object.currency", "utr": "data.object.trace_id.value",
+                  "payment_ids": "data.object.metadata.payment_ids" } }
+  }
+}

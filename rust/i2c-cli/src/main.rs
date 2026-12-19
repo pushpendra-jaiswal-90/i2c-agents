@@ -64,7 +64,7 @@ enum Cmd {
         #[arg(long, value_parser = ["approved", "approved_with_conditions", "held", "prepay_requested"])]
         to: String,
         /// Who is deciding
-        #[arg(long)]
+        #[arg(long, default_value = "", hide = true)]
         by: String,
     },
     /// Score every customer for churn and credit risk (credit-risk agent)
@@ -85,13 +85,13 @@ enum Cmd {
     /// Approve a receipt held for approval
     Approve {
         case_id: String,
-        #[arg(long)]
+        #[arg(long, default_value = "", hide = true)]
         by: String,
     },
     /// Confirm a suggested match (auto mode off) so it posts
     Confirm {
         case_id: String,
-        #[arg(long)]
+        #[arg(long, default_value = "", hide = true)]
         by: String,
     },
     /// Payments detected by themselves (webhooks, SWIFT, inbox drops, uploads), counted once across sources
@@ -108,7 +108,7 @@ enum Cmd {
         threshold: Option<f64>,
         #[arg(long, value_parser = ["on", "off"])]
         watch: Option<String>,
-        /// Who is changing it (required for a change)
+        /// Legacy flag, identity is taken from the workspace key
         #[arg(long)]
         by: Option<String>,
     },
@@ -147,6 +147,67 @@ enum Cmd {
     /// Cross-tenant admin: health, audit trail, policy, approvals, synthetic data
     #[command(subcommand)]
     Admin(AdminCmd),
+    /// Payment requests: ask a customer to pay an invoice every way open to them, and follow payment and settlement
+    Requests,
+    /// One payment request: create, show, clear (compliance), cancel, simulate a processor event (demo)
+    #[command(subcommand)]
+    Request(RequestCmd),
+    /// Which ways can a payment legally move between two countries? Sanctions regimes, screening, every rail
+    Route {
+        /// Payer's country (ISO two letters, e.g. US)
+        #[arg(long)]
+        from: String,
+        /// Payee's country (e.g. RU)
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        currency: String,
+        /// 5000, 5,00,000, 5L, 250k ...
+        #[arg(long)]
+        amount: String,
+        #[arg(long, default_value = "pay", value_parser = ["pay", "collect"])]
+        direction: String,
+        /// Counterparty's legal name, to screen
+        #[arg(long)]
+        name: Option<String>,
+        /// Counterparty's bank BIC, to screen and check reachability
+        #[arg(long)]
+        bank_id: Option<String>,
+        /// Region inside the country when it matters (crimea, donetsk, luhansk, zaporizhzhia, kherson)
+        #[arg(long)]
+        region: Option<String>,
+        /// goods, services, humanitarian, medicine, agriculture, food, telecom, personal_remittance ...
+        #[arg(long)]
+        purpose: Option<String>,
+        /// A license you hold (e.g. an OFAC specific license number)
+        #[arg(long)]
+        license: Option<String>,
+    },
+    /// Compliance sign-off for a vendor whose route needs review or a license (prohibited routes cannot be cleared)
+    RouteClear {
+        #[arg(long)]
+        vendor: String,
+        #[arg(long, default_value = "", hide = true)]
+        by: String,
+        /// What was checked: screening result, license number, purpose
+        #[arg(long)]
+        note: String,
+        #[arg(long, default_value_t = 90)]
+        days: i32,
+    },
+    /// Settle an invoice with a payment that came in another way (cheque, cash, a transfer, netting)
+    Settle {
+        invoice: String,
+        #[arg(long)]
+        amount: String,
+        #[arg(long, value_parser = ["cheque", "cash", "bank_transfer", "demand_draft", "netting", "other"])]
+        method: String,
+        /// Cheque number, receipt number or bank reference
+        #[arg(long)]
+        reference: String,
+        #[arg(long, default_value = "", hide = true)]
+        by: String,
+    },
     /// Call any API path, e.g. `i2c api GET /t/acme-in/summary`
     Api {
         method: String,
@@ -208,13 +269,57 @@ enum PayCmd {
     /// Approve a proposed payment run
     Approve {
         run_id: String,
-        #[arg(long)]
+        #[arg(long, default_value = "", hide = true)]
         by: String,
     },
     /// Build bank payment files for approved runs
     Release {
         #[arg(long)]
         execution_date: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum RequestCmd {
+    /// Ask the customer to pay an invoice (all open modes unless --modes)
+    Create {
+        invoice: String,
+        #[arg(long, default_value = "", hide = true)]
+        by: String,
+        /// Comma-separated: UPI,VA,BANK_TRANSFER,SEPA,SWIFT,SRVA,CIPS,CARD,LOCAL_COLLECTION
+        #[arg(long, value_delimiter = ',')]
+        modes: Vec<String>,
+        #[arg(long)]
+        days: Option<i32>,
+        #[arg(long)]
+        purpose: Option<String>,
+        #[arg(long)]
+        license: Option<String>,
+    },
+    /// Modes, payment and settlement status, processor payments, payouts and the timeline
+    Show { request_id: String },
+    /// Compliance clears a request that needed review
+    Clear {
+        request_id: String,
+        #[arg(long, default_value = "", hide = true)]
+        by: String,
+        #[arg(long)]
+        note: String,
+    },
+    Cancel {
+        request_id: String,
+        #[arg(long, default_value = "", hide = true)]
+        by: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Demo: send what the processor would (captured, failed, refunded, settled) or the payout's bank credit (bank_credit)
+    Simulate {
+        request_id: String,
+        #[arg(long)]
+        processor: String,
+        #[arg(long, value_parser = ["captured", "failed", "refunded", "settled", "bank_credit"])]
+        kind: String,
     },
 }
 
@@ -360,12 +465,16 @@ impl Client {
 
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let token = if path.starts_with("/admin/") || path.contains("/intake/channels/") { self.admin_token.clone() } else { None };
+        let workspace_key = std::env::var("I2C_KEY").ok().filter(|k| !k.is_empty() && !path.starts_with("/admin/"));
+        let token = if path.starts_with("/admin/") { self.admin_token.clone() } else { None };
         let unreachable = |e: ureq::Error| ApiError { status: 0, code: "unreachable".into(), message: format!("cannot reach {}: {e}", self.base) };
         let res = match method {
             "GET" | "DELETE" => {
                 let mut r = if method == "GET" { self.agent.get(&url) } else { self.agent.delete(&url) };
                 r = r.header("Accept", "application/json");
+                if let Some(key) = &workspace_key {
+                    r = r.header("Authorization", format!("Bearer {key}"));
+                }
                 if let Some(t) = &token {
                     r = r.header("X-Admin-Token", t);
                 }
@@ -377,6 +486,9 @@ impl Client {
                     _ => self.agent.post(&url),
                 };
                 r = r.header("Accept", "application/json");
+                if let Some(key) = &workspace_key {
+                    r = r.header("Authorization", format!("Bearer {key}"));
+                }
                 if let Some(t) = &token {
                     r = r.header("X-Admin-Token", t);
                 }
@@ -678,7 +790,7 @@ fn run(cli: &Cli, c: &Client) -> Result<Out, ApiError> {
         Cmd::Approve { case_id, by } => {
             let v = c.post(&tp(&format!("/cases/{}/approve", enc(case_id)))?, json!({"approver": by}))?;
             if cli.json { return Ok(json_out(&v)); }
-            println!("Approved {case_id} as {by}. Run `i2c cash resume` to post it.");
+            println!("Approved {case_id}. Run `i2c cash resume` to post it.");
         }
         Cmd::Confirm { case_id, by } => {
             let v = c.post(&tp(&format!("/cases/{}/confirm", enc(case_id)))?, json!({"approver": by}))?;
@@ -702,7 +814,7 @@ fn run(cli: &Cli, c: &Client) -> Result<Out, ApiError> {
         Cmd::Automode { auto, threshold, watch, by } => {
             let change = auto.is_some() || threshold.is_some() || watch.is_some();
             let v = if change {
-                let by = by.clone().ok_or(ApiError { status: 2, code: "by".into(), message: "--by NAME is required to change auto mode (it is audited)".into() })?;
+                let by = by.clone().unwrap_or_default();
                 let onoff = |x: &Option<String>| x.as_ref().map(|v| Value::Bool(v == "on")).unwrap_or(Value::Null);
                 c.call("PUT", &tp("/intake/settings")?, Some(json!({"autoPost": onoff(auto), "minConfidence": threshold, "watchInbox": onoff(watch), "by": by})))?
             } else { c.get(&tp("/intake")?)?["settings"].clone() };
@@ -775,7 +887,7 @@ fn run(cli: &Cli, c: &Client) -> Result<Out, ApiError> {
         Cmd::Payables(PayCmd::Approve { run_id, by }) => {
             let v = c.post(&tp(&format!("/runs/{}/approve", enc(run_id)))?, json!({"approver": by}))?;
             if cli.json { return Ok(json_out(&v)); }
-            println!("Approved {run_id} as {by}. Run `i2c payables release --execution-date ...` to build the bank file.");
+            println!("Approved {run_id}. Run `i2c payables release --execution-date ...` to build the bank file.");
         }
         Cmd::Payables(PayCmd::Release { execution_date }) => {
             let v = c.post(&tp("/runs/release")?, json!({"executionDate": execution_date}))?;
@@ -815,6 +927,96 @@ fn run(cli: &Cli, c: &Client) -> Result<Out, ApiError> {
             }
         }
         Cmd::Admin(cmd) => return admin(cli, c, cmd),
+        Cmd::Requests => {
+            let v = c.get(&tp("/requests")?)?;
+            if cli.json { return Ok(json_out(&v)); }
+            let rows = arr(&v, "requests").iter().map(|r| vec![s(r, "requestId").into(), s(r, "invoiceId").into(), s(r, "customerName").chars().take(26).collect(),
+                money(n(r, "amountCents"), s(r, "currency")), money(n(r, "paidCents"), s(r, "currency")), label(s(r, "status")), label(s(r, "settlementStatus")),
+                arr(r, "modes").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")]).collect();
+            table(&[("REQUEST", L), ("INVOICE", L), ("CUSTOMER", L), ("AMOUNT", R), ("PAID", R), ("STATUS", L), ("SETTLEMENT", L), ("MODES", L)], rows);
+            let st: Vec<String> = arr(&v, "settlements").iter().take(10).map(|x| format!("  {} {} {} net {} fees {} utr {} -> {}", s(x, "at"), s(x, "processor"), s(x, "settlementId"),
+                money(n(x, "netCents"), s(x, "currency")), money(n(x, "feeCents") + n(x, "taxCents"), s(x, "currency")), x.get("utr").and_then(Value::as_str).unwrap_or("-"), label(s(x, "status")))).collect();
+            if !st.is_empty() { println!("\nprocessor payouts:\n{}", st.join("\n")); }
+            let ps: Vec<String> = arr(&v, "processors").iter().map(|p| format!("{}{}", s(p, "id"), if p["connected"].as_bool() == Some(true) { "*" } else { "" })).collect();
+            println!("\nprocessors (* connected): {}", ps.join(" "));
+        }
+        Cmd::Request(RequestCmd::Create { invoice, by, modes, days, purpose, license }) => {
+            let v = c.post(&tp("/requests")?, json!({"invoiceId": invoice, "by": by, "modes": modes, "expiresInDays": days, "purpose": purpose, "licenseRef": license}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            println!("{} {} ({}): {}", s(&v, "requestId"), label(s(&v, "status")), label(s(&v, "verdict")), s(&v, "summary"));
+            println!("modes: {}", arr(&v, "modes").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+            println!("customer's pay page: {}{}", cli.url.trim_end_matches('/'), s(&v, "payPath"));
+        }
+        Cmd::Request(RequestCmd::Show { request_id }) => {
+            let v = c.get(&tp(&format!("/requests/{}", enc(request_id)))?)?;
+            if cli.json { return Ok(json_out(&v)); }
+            let r = &v["row"];
+            println!("{} for {} ({}): {} of {} paid · status {} · settlement {} · expires {}", s(r, "requestId"), s(r, "invoiceId"), s(r, "customerName"),
+                money(n(r, "paidCents"), s(r, "currency")), money(n(r, "amountCents"), s(r, "currency")), label(s(r, "status")), label(s(r, "settlementStatus")), s(r, "expiresAt"));
+            println!("route: {}  reference to quote: {}", s(&v, "summary"), s(&v, "reference"));
+            for m in arr(&v, "modes") {
+                println!("\n  [{}] {} ({})  settles {}", label(s(m, "status")), s(m, "title"), arr(m, "rails").iter().filter_map(Value::as_str).collect::<Vec<_>>().join("/"), s(m, "settlement"));
+                for i in arr(m, "instructions") { println!("      {:<34} {}", s(i, "label"), s(i, "value")); }
+                if let Some(l) = m.get("link").and_then(Value::as_str) { println!("      {:<34} {}", "link", l); }
+            }
+            for w in arr(&v, "withheld") { println!("  not offered: {}: {}", s(w, "label"), s(w, "value")); }
+            let pays = arr(&v, "payments");
+            if !pays.is_empty() {
+                println!();
+                table(&[("AT", L), ("PROCESSOR", L), ("PAYMENT", L), ("AMOUNT", R), ("FEES", R), ("STATUS", L), ("POSTING", L), ("PAYOUT", L)],
+                    pays.iter().map(|p| vec![s(p, "at").into(), s(p, "processor").into(), s(p, "paymentId").into(), money(n(p, "amountCents"), s(p, "currency")),
+                        money(n(p, "feeCents") + n(p, "taxCents"), s(p, "currency")), s(p, "status").into(), label(s(p, "postingStatus")),
+                        p.get("settlementId").and_then(Value::as_str).unwrap_or(if s(p, "status") == "captured" { "pending" } else { "-" }).into()]).collect());
+            }
+            println!("\ntimeline:");
+            for a in arr(&v, "timeline") { println!("  {}  {:<28} {:<28} {}", s(a, "at"), s(a, "actor"), s(a, "action"), s(a, "details").chars().take(140).collect::<String>()); }
+        }
+        Cmd::Request(RequestCmd::Clear { request_id, by, note }) => {
+            let v = c.post(&tp(&format!("/requests/{}/clear", enc(request_id)))?, json!({"by": by, "note": note}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            println!("{} cleared: now {}", request_id, label(s(&v["row"], "status")));
+        }
+        Cmd::Request(RequestCmd::Cancel { request_id, by, note }) => {
+            let v = c.post(&tp(&format!("/requests/{}/cancel", enc(request_id)))?, json!({"by": by, "note": note}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            println!("{} cancelled", request_id);
+        }
+        Cmd::Request(RequestCmd::Simulate { request_id, processor, kind }) => {
+            let v = c.post(&tp(&format!("/requests/{}/simulate", enc(request_id)))?, json!({"processor": processor, "kind": kind}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            return Ok(print_action(&v));
+        }
+        Cmd::Route { from, to, currency, amount, direction, name, bank_id, region, purpose, license } => {
+            let cents = parse_amount(amount).ok_or(ApiError { status: 2, code: "amount".into(), message: format!("can't read amount {amount}") })?;
+            let v = c.post(&tp("/routes")?, json!({"fromCountry": from, "toCountry": to, "currency": currency, "amountCents": cents, "direction": direction,
+                "counterpartyName": name, "counterpartyBankId": bank_id, "counterpartyRegion": region, "purpose": purpose, "licenseRef": license}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            println!("{} -> {} {} : {}", s(&v, "fromCountry"), s(&v, "toCountry"), money(n(&v, "amountCents"), s(&v, "currency")), s(&v, "summary").to_uppercase());
+            println!();
+            for g in arr(&v, "regimes") { println!("  {:<12} {:<12} {}  [{}]", s(g, "regime"), label(s(g, "status")), s(g, "finding").chars().take(220).collect::<String>(), s(g, "appliesBecause")); }
+            for h in arr(&v, "screening") { println!("  SCREENING   {} matches {} (listed by {}){}", s(h, "value"), s(h, "listedAs"),
+                arr(h, "regimes").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "), if h["applies"].as_bool() == Some(true) { "  <- binding here" } else { "" }); }
+            println!();
+            table(&[("RAIL", L), ("STATUS", L), ("SETTLES", L), ("WHY / NOTES", L)], arr(&v, "routes").iter().map(|r| vec![s(r, "rail").into(), label(s(r, "status")),
+                s(r, "settlement").into(), { let mut w = arr(r, "reasons").iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
+                    let p = arr(r, "processors").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                    if !p.is_empty() { w = format!("via {p}. {w}"); } w.chars().take(150).collect() }]).collect());
+            for q in arr(&v, "requirements") { println!("  - {}", q.as_str().unwrap_or("")); }
+            for q in arr(&v, "notes") { println!("  note: {}", q.as_str().unwrap_or("")); }
+            println!("\nrules as of {}. {}", s(&v, "rulesAsOf"), s(&v, "disclaimer"));
+            if s(&v, "verdict") == "prohibited" { return Ok(Out::Exit(1)); }
+        }
+        Cmd::RouteClear { vendor, by, note, days } => {
+            let v = c.post(&tp("/routes/clear")?, json!({"subject": format!("vendor:{vendor}"), "by": by, "note": note, "days": days}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            return Ok(print_action(&v));
+        }
+        Cmd::Settle { invoice, amount, method, reference, by } => {
+            let cents = parse_amount(amount).ok_or(ApiError { status: 2, code: "amount".into(), message: format!("can't read amount {amount}") })?;
+            let v = c.post(&tp("/settle")?, json!({"invoiceId": invoice, "amountCents": cents, "method": method, "reference": reference, "by": by}))?;
+            if cli.json { return Ok(json_out(&v)); }
+            return Ok(print_action(&v));
+        }
         Cmd::Api { method, path, data } => {
             let body = match data {
                 Some(d) => Some(serde_json::from_str(d).map_err(|e| ApiError { status: 2, code: "bad_json".into(), message: format!("--data: {e}") })?),

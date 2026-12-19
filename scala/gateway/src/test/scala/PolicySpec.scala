@@ -57,3 +57,7 @@ class PolicySpec extends munit.FunSuite:
     assertEquals(policy.decide(Some("cash-application"), us, "erp-ar", "post_application",
       call(48_731_043, extra = Seq("approval_token" -> ujson.Str("tok-1"))), ok),
       Decision.Block("approval_invalid", "approval token does not cover USD 48731043"))
+
+  test("a dry_run flag cannot waive mandatory release approval"):
+    val args = call(100, extra = Seq("dry_run" -> ujson.True))
+    assert(policy.decide(Some("ap-payments"), us, "erp-ap", "release_payment_run", args, noApprovals).isInstanceOf[Decision.Block])

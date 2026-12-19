@@ -15,6 +15,59 @@ object Schema:
         val st = db.createStatement()
         try
           st.execute("""
+            CREATE TABLE IF NOT EXISTS ar_contacts (
+              tenant_id text NOT NULL, customer_id text NOT NULL REFERENCES customers ON DELETE CASCADE,
+              contact text NOT NULL, email text NOT NULL, phone text NOT NULL, whatsapp_ok boolean NOT NULL,
+              PRIMARY KEY (tenant_id,customer_id));
+            CREATE TABLE IF NOT EXISTS ar_reminders (
+              id text PRIMARY KEY, tenant_id text NOT NULL, invoice_id text NOT NULL REFERENCES invoices ON DELETE CASCADE,
+              actor text NOT NULL, created timestamptz NOT NULL DEFAULT now(), channel text NOT NULL,
+              key_hash text UNIQUE NOT NULL, balance bigint NOT NULL, currency text NOT NULL, due date NOT NULL,
+              expires timestamptz NOT NULL DEFAULT now()+interval '14 days',
+              state text NOT NULL DEFAULT 'prepared', reply text, promised date, note text, responded timestamptz);
+            CREATE INDEX IF NOT EXISTS ar_reminders_invoice ON ar_reminders(tenant_id,invoice_id,created DESC);
+            CREATE INDEX IF NOT EXISTS ar_reminders_trail ON ar_reminders(tenant_id,created DESC);
+            ALTER TABLE ar_reminders ADD COLUMN IF NOT EXISTS tone integer NOT NULL DEFAULT 0;
+            ALTER TABLE ar_reminders ADD COLUMN IF NOT EXISTS sent_at timestamptz;
+            CREATE TABLE IF NOT EXISTS reminder_reviews (
+              invoice_id text PRIMARY KEY REFERENCES invoices ON DELETE CASCADE, tenant_id text NOT NULL,
+              balance bigint NOT NULL, contacts integer NOT NULL, reviewer text NOT NULL, reason text NOT NULL,
+              reviewed_at timestamptz NOT NULL DEFAULT now());
+            CREATE TABLE IF NOT EXISTS personal_voices (
+              tenant_id text NOT NULL REFERENCES tenants ON DELETE CASCADE, owner_id text NOT NULL,
+              encrypted_sample text NOT NULL, consent_at timestamptz NOT NULL DEFAULT now(),
+              PRIMARY KEY(tenant_id,owner_id));
+            CREATE TABLE IF NOT EXISTS market_listings (
+              id text PRIMARY KEY, tenant_id text NOT NULL, kind text NOT NULL CHECK(kind IN ('ar','ap','refinance')),
+              invoice_id text REFERENCES invoices ON DELETE CASCADE, bill_id text REFERENCES bills ON DELETE CASCADE,
+              balance bigint NOT NULL CHECK (balance > 0), currency text NOT NULL, due date NOT NULL,
+              created_at timestamptz NOT NULL DEFAULT now(), selected text, withdrawn boolean NOT NULL DEFAULT false,
+              CHECK ((kind='ar' AND invoice_id IS NOT NULL AND bill_id IS NULL)
+                  OR (kind<>'ar' AND bill_id IS NOT NULL AND invoice_id IS NULL)));
+            CREATE UNIQUE INDEX IF NOT EXISTS market_invoice ON market_listings(invoice_id) WHERE NOT withdrawn;
+            CREATE UNIQUE INDEX IF NOT EXISTS market_bill ON market_listings(bill_id) WHERE NOT withdrawn;
+            CREATE INDEX IF NOT EXISTS market_company ON market_listings(tenant_id, created_at DESC);
+            CREATE TABLE IF NOT EXISTS market_offers (
+              id text PRIMARY KEY, listing_id text NOT NULL REFERENCES market_listings ON DELETE CASCADE,
+              funder text NOT NULL, key_hash text UNIQUE NOT NULL, expires timestamptz NOT NULL DEFAULT now() + interval '7 days',
+              amount bigint CHECK (amount > 0), valid_through date, repayment date,
+              CHECK ((amount IS NULL) = (valid_through IS NULL)));
+            CREATE INDEX IF NOT EXISTS market_offer_listing ON market_offers(listing_id);
+            CREATE TABLE IF NOT EXISTS market_services (
+              id text PRIMARY KEY, tenant_id text NOT NULL REFERENCES tenants ON DELETE CASCADE,
+              provider text NOT NULL, category text NOT NULL, contact text NOT NULL, pricing text NOT NULL,
+              shortlisted boolean NOT NULL DEFAULT false, UNIQUE(tenant_id, provider, category));
+            CREATE OR REPLACE VIEW market_assets AS
+              SELECT i.tenant_id, 'ar'::text AS side, i.invoice_id AS ref, c.name AS party,
+                i.currency, i.open_cents AS balance, i.due_date AS due, i.invoice_date AS issued
+              FROM invoices i JOIN customers c USING (tenant_id, customer_id)
+              WHERE i.open_cents>0 AND i.invoice_date<=current_date AND i.due_date>current_date
+              UNION ALL
+              SELECT b.tenant_id, 'ap', b.bill_id, v.name, b.currency, b.open_cents, b.due_date, b.bill_date
+              FROM bills b JOIN vendors v USING (tenant_id, vendor_id)
+              WHERE b.status='approved' AND v.bank_verified AND b.open_cents>0 AND b.bill_date<=current_date
+                AND NOT EXISTS (SELECT 1 FROM payment_lines pl JOIN payments p USING(payment_id)
+                  WHERE pl.bill_id=b.bill_id AND p.status IN ('proposed','released','accepted'));
             CREATE TABLE IF NOT EXISTS tenant_settings (
               tenant_id      text PRIMARY KEY,
               auto_post      boolean NOT NULL DEFAULT true,

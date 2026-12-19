@@ -1,0 +1,277 @@
+{
+  "_comment": "Payment rails, cross-border corridors and sanctions regimes used by the payments server's route_options tool. This is DATA, kept by your compliance team: override any part by dropping a JSON file with the same top-level keys into config/corridors/ (the payments server merges it over this file at start). Sanctions change often. Production must load the official lists (OFAC SDN and non-SDN, EU Financial Sanctions Files, UK OFSI consolidated list, UN Security Council list, and any list your bank requires) and refresh them daily. The listed_parties below are a small illustrative sample, not a screening list.",
+  "as_of": "2026-12-18",
+  "disclaimer": "Indicative only. Route availability comes from the rules data dated above, not from live sanctions lists or legal advice. A person in compliance signs off anything marked needs_review or needs_license, and the sending bank makes its own checks.",
+
+  "regimes": [
+    {
+      "id": "UN", "name": "UN Security Council", "applies_everywhere": true,
+      "countries": [], "currencies": [],
+      "comprehensive": {},
+      "targeted": {
+        "KP": "UN sanctions on North Korea cover most trade, financial services and correspondent relationships; treat as no-go.",
+        "IR": "UN sanctions on Iran were reimposed in September 2025 (snapback): arms, nuclear and missile-related trade and listed persons.",
+        "AF": "UN 1988 regime: Taliban-listed individuals and entities.",
+        "SO": "UN arms embargo and listed persons.", "SS": "UN arms embargo and listed persons.",
+        "CD": "UN arms embargo and listed persons.", "CF": "UN arms embargo and listed persons.",
+        "LY": "UN arms embargo, asset freezes and listed persons.", "YE": "UN listed persons (Houthi leaders).",
+        "IQ": "UN listed persons (former regime)."
+      },
+      "regions": {},
+      "source": "https://main.un.org/securitycouncil/en/content/un-sc-consolidated-list"
+    },
+    {
+      "id": "US", "name": "United States (OFAC)",
+      "countries": ["US", "PR", "GU", "VI", "AS", "MP"], "currencies": ["USD"],
+      "comprehensive": {
+        "CU": "Cuban Assets Control Regulations: comprehensive embargo; payments need an OFAC general or specific license.",
+        "IR": "Iranian Transactions and Sanctions Regulations: comprehensive embargo, including USD clearing through US banks.",
+        "KP": "North Korea Sanctions Regulations: comprehensive embargo."
+      },
+      "targeted": {
+        "RU": "Russia: not a country-wide embargo, but most large banks (Sberbank, VTB, Gazprombank, Alfa, Otkritie and others) are on the SDN list, US persons may not deal with them or with entities 50% or more owned by them, and many services and new investment are prohibited. Payments to a non-listed Russian party need full screening of every party and bank, and a permitted purpose. OFAC general licenses cover some purposes (agricultural goods, medicine, telecoms, personal remittances, energy-related, civil nuclear); check the current ones.",
+        "BY": "Belarus: SDN-listed state enterprises, banks and officials; check every party and bank.",
+        "VE": "Venezuela: the Government of Venezuela and PDVSA are blocked; dealings need a general or specific license.",
+        "SY": "Syria: the US Syria sanctions program was revoked in mid-2025, but listed persons (Assad-linked, terrorism and Captagon designations) and export controls remain; verify current status.",
+        "MM": "Burma: military-owned conglomerates, the junta and the state oil and gas enterprise are listed.",
+        "NI": "Nicaragua: listed officials and entities.", "SD": "Sudan: listed persons.", "AF": "Afghanistan: Taliban-related listings; humanitarian general licenses apply.",
+        "LB": "Lebanon: Hezbollah-related listings.", "IQ": "Iraq: listed militia-related persons.", "YE": "Yemen: Houthi (FTO/SDGT) listings."
+      },
+      "regions": {
+        "crimea": "Crimea region of Ukraine: comprehensive embargo (EO 13685).",
+        "donetsk": "So-called DNR region of Ukraine: comprehensive embargo (EO 14065).",
+        "luhansk": "So-called LNR region of Ukraine: comprehensive embargo (EO 14065)."
+      },
+      "spfs": "OFAC has warned that foreign financial institutions which join or use SPFS take on sanctions risk; US persons should not use it.",
+      "source": "https://ofac.treasury.gov/sanctions-programs-and-country-information"
+    },
+    {
+      "id": "EU", "name": "European Union",
+      "countries": ["AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE"],
+      "currencies": ["EUR"],
+      "comprehensive": {
+        "KP": "EU restrictive measures on North Korea: transfers above small thresholds need prior authorisation; treat as no-go."
+      },
+      "targeted": {
+        "RU": "Russia (Regulation 833/2014 and 269/2014): asset freezes on major banks, a transaction ban on many more Russian banks and on third-country banks that help evade sanctions, a ban on using SPFS, and wide trade bans. Payments to a non-listed Russian party need screening of every party and bank, and a purpose that is not itself banned. A 22nd package (proposed November 2026) would add about 60 banks to the transaction ban.",
+        "BY": "Belarus: listed banks cut from SWIFT, asset freezes and trade bans.",
+        "IR": "Iran: asset freezes and trade bans; transfers with Iranian banks need notification or authorisation depending on purpose and amount.",
+        "SY": "Syria: most economic sanctions were lifted in 2025; listed persons and arms or surveillance-related measures remain.",
+        "VE": "Venezuela: listed persons.", "MM": "Myanmar: listed persons and entities.", "LY": "Libya: listed persons."
+      },
+      "regions": {
+        "crimea": "Crimea and Sevastopol: import, export, investment and service bans.",
+        "donetsk": "Non-government-controlled Donetsk: import, export, investment and service bans.",
+        "luhansk": "Non-government-controlled Luhansk: import, export, investment and service bans.",
+        "zaporizhzhia": "Non-government-controlled Zaporizhzhia: import, export, investment and service bans.",
+        "kherson": "Non-government-controlled Kherson: import, export, investment and service bans."
+      },
+      "spfs": "EU persons may not connect to or use SPFS (Regulation 833/2014, Article 5ac).",
+      "source": "https://finance.ec.europa.eu/eu-and-world/sanctions-restrictive-measures_en"
+    },
+    {
+      "id": "UK", "name": "United Kingdom (OFSI)",
+      "countries": ["GB", "JE", "GG", "IM", "GI"], "currencies": ["GBP"],
+      "comprehensive": { "KP": "North Korea: treat as no-go." },
+      "targeted": {
+        "RU": "Russia: asset freezes on major banks, a ban on correspondent relationships with designated banks, SPFS restrictions and wide trade bans. Screen every party and bank.",
+        "BY": "Belarus: listed banks and trade bans.", "IR": "Iran: listed persons and trade bans.",
+        "SY": "Syria: most measures lifted in 2025; listed persons remain.", "VE": "Venezuela: listed persons.", "MM": "Myanmar: listed persons."
+      },
+      "regions": {
+        "crimea": "Crimea: trade, investment and service bans.", "donetsk": "Non-government-controlled Donetsk: trade and service bans.",
+        "luhansk": "Non-government-controlled Luhansk: trade and service bans.", "zaporizhzhia": "Non-government-controlled Zaporizhzhia: trade bans.",
+        "kherson": "Non-government-controlled Kherson: trade bans."
+      },
+      "spfs": "UK persons may not use SPFS or other Russian financial messaging systems for sanctioned purposes; treat as no-go.",
+      "source": "https://www.gov.uk/government/organisations/office-of-financial-sanctions-implementation"
+    },
+    {
+      "id": "CH", "name": "Switzerland (SECO)", "countries": ["CH", "LI"], "currencies": ["CHF"],
+      "comprehensive": { "KP": "North Korea: treat as no-go." },
+      "targeted": { "RU": "Russia: Switzerland applies the EU measures, including SPFS.", "BY": "Belarus: as the EU.", "IR": "Iran: listed persons." },
+      "regions": { "crimea": "Crimea: trade and investment bans.", "donetsk": "As the EU.", "luhansk": "As the EU." },
+      "spfs": "Swiss persons may not use SPFS.",
+      "source": "https://www.seco.admin.ch/seco/en/home/Aussenwirtschaftspolitik_Wirtschaftliche_Zusammenarbeit/Wirtschaftsbeziehungen/exportkontrollen-und-sanktionen.html"
+    },
+    {
+      "id": "JP", "name": "Japan", "countries": ["JP"], "currencies": ["JPY"],
+      "comprehensive": { "KP": "North Korea: total trade ban." },
+      "targeted": { "RU": "Russia: asset freezes on major banks and the central bank, export bans.", "BY": "Belarus: listed persons.", "IR": "Iran: listed persons." },
+      "regions": {}, "source": "https://www.mof.go.jp/english/policy/international_policy/gaitame_kawase/gaitame/economic_sanctions/index.html"
+    },
+    {
+      "id": "CA", "name": "Canada", "countries": ["CA"], "currencies": ["CAD"],
+      "comprehensive": { "KP": "North Korea: near-total prohibition." },
+      "targeted": { "RU": "Russia: listed banks and persons, trade bans.", "BY": "Belarus: listed persons.", "IR": "Iran: listed persons and broad trade bans." },
+      "regions": { "crimea": "Crimea: trade ban." }, "source": "https://www.international.gc.ca/world-monde/international_relations-relations_internationales/sanctions/index.aspx"
+    },
+    {
+      "id": "AU", "name": "Australia", "countries": ["AU"], "currencies": ["AUD"],
+      "comprehensive": { "KP": "North Korea: treat as no-go." },
+      "targeted": { "RU": "Russia: listed banks and persons.", "IR": "Iran: listed persons and trade bans." },
+      "regions": { "crimea": "Crimea and Sevastopol: trade ban.", "donetsk": "Trade ban.", "luhansk": "Trade ban." },
+      "source": "https://www.dfat.gov.au/international-relations/security/sanctions"
+    },
+    {
+      "id": "IN", "name": "India", "countries": ["IN"], "currencies": ["INR"],
+      "comprehensive": {}, "targeted": {}, "regions": {},
+      "_comment": "India implements UN sanctions and has no unilateral country sanctions. Payments with Russia in INR are legal under Indian law through Special Rupee Vostro Accounts (RBI, July 2022). Secondary sanctions risk from US, EU and UK lists still applies when a counterparty or bank is listed there.",
+      "source": "https://www.rbi.org.in/"
+    }
+  ],
+
+  "default_regime_for_others": "UN",
+
+  "countries": {
+    "IN": { "name": "India", "currency": "INR", "swift": "full", "cards": true, "processors": true,
+            "outbound": ["FEMA: an authorised dealer (AD) bank remits; give the purpose code and Form A2. Taxable remittances need Form 15CA (and 15CB from a CA)."],
+            "inbound": ["Give the purpose code (e.g. P0102 for exports of goods, P0802 for software services). Get a FIRC or e-BRC from the bank for export receipts. Export proceeds must come in within 15 months (FEMA)."] },
+    "US": { "name": "United States", "currency": "USD", "swift": "full", "cards": true, "processors": true,
+            "outbound": ["Screen every party and bank against OFAC lists. Fedwire and SWIFT transfers of $3,000 or more carry full originator and beneficiary data (Travel Rule)."],
+            "inbound": ["Screen the payer against OFAC lists. Report as required (FinCEN)."] },
+    "GB": { "name": "United Kingdom", "currency": "GBP", "swift": "full", "cards": true, "processors": true, "outbound": ["Screen against the UK sanctions list (OFSI). Full payer and payee data on every transfer."], "inbound": [] },
+    "DE": { "name": "Germany", "currency": "EUR", "swift": "full", "cards": true, "processors": true, "outbound": ["Report foreign payments over EUR 50,000 to the Bundesbank (AWV)."], "inbound": ["Report foreign receipts over EUR 50,000 to the Bundesbank (AWV)."] },
+    "FR": { "name": "France", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "NL": { "name": "Netherlands", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "IE": { "name": "Ireland", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "ES": { "name": "Spain", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "IT": { "name": "Italy", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "BE": { "name": "Belgium", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "AT": { "name": "Austria", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "PT": { "name": "Portugal", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "FI": { "name": "Finland", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "LU": { "name": "Luxembourg", "currency": "EUR", "swift": "full", "cards": true, "processors": true },
+    "PL": { "name": "Poland", "currency": "PLN", "swift": "full", "cards": true, "processors": true },
+    "SE": { "name": "Sweden", "currency": "SEK", "swift": "full", "cards": true, "processors": true },
+    "DK": { "name": "Denmark", "currency": "DKK", "swift": "full", "cards": true, "processors": true },
+    "CH": { "name": "Switzerland", "currency": "CHF", "swift": "full", "cards": true, "processors": true },
+    "NO": { "name": "Norway", "currency": "NOK", "swift": "full", "cards": true, "processors": true },
+    "AE": { "name": "United Arab Emirates", "currency": "AED", "swift": "full", "cards": true, "processors": true,
+            "inbound": ["UAE banks screen against UN and local lists and often US lists as well."] },
+    "SA": { "name": "Saudi Arabia", "currency": "SAR", "swift": "full", "cards": true, "processors": true },
+    "SG": { "name": "Singapore", "currency": "SGD", "swift": "full", "cards": true, "processors": true },
+    "HK": { "name": "Hong Kong", "currency": "HKD", "swift": "full", "cards": true, "processors": true },
+    "CN": { "name": "China", "currency": "CNY", "swift": "full", "cards": true, "processors": true,
+            "inbound": ["Foreign exchange is controlled (SAFE); the payer's bank needs trade documents."], "outbound": ["Foreign exchange is controlled (SAFE): trade documents for every outward payment."] },
+    "JP": { "name": "Japan", "currency": "JPY", "swift": "full", "cards": true, "processors": true },
+    "AU": { "name": "Australia", "currency": "AUD", "swift": "full", "cards": true, "processors": true },
+    "CA": { "name": "Canada", "currency": "CAD", "swift": "full", "cards": true, "processors": true },
+    "BR": { "name": "Brazil", "currency": "BRL", "swift": "full", "cards": true, "processors": true, "inbound": ["Foreign exchange contract with a Brazilian bank for cross-border payments."] },
+    "MX": { "name": "Mexico", "currency": "MXN", "swift": "full", "cards": true, "processors": true },
+    "ZA": { "name": "South Africa", "currency": "ZAR", "swift": "full", "cards": true, "processors": true },
+    "NG": { "name": "Nigeria", "currency": "NGN", "swift": "full", "cards": true, "processors": true },
+    "KE": { "name": "Kenya", "currency": "KES", "swift": "full", "cards": true, "processors": true },
+    "BD": { "name": "Bangladesh", "currency": "BDT", "swift": "full", "cards": true, "processors": false },
+    "LK": { "name": "Sri Lanka", "currency": "LKR", "swift": "full", "cards": true, "processors": false },
+    "NP": { "name": "Nepal", "currency": "NPR", "swift": "full", "cards": true, "processors": false },
+    "TR": { "name": "Türkiye", "currency": "TRY", "swift": "full", "cards": true, "processors": true },
+    "KZ": { "name": "Kazakhstan", "currency": "KZT", "swift": "full", "cards": true, "processors": false,
+            "inbound": ["Banks here apply enhanced checks to payments with a Russian link."] },
+    "AM": { "name": "Armenia", "currency": "AMD", "swift": "full", "cards": true, "processors": false },
+    "GE": { "name": "Georgia", "currency": "GEL", "swift": "full", "cards": true, "processors": false },
+    "UA": { "name": "Ukraine", "currency": "UAH", "swift": "full", "cards": true, "processors": true,
+            "notes": ["Ukraine is not sanctioned. Occupied regions (Crimea, Donetsk, Luhansk, Zaporizhzhia, Kherson) are: give the counterparty's region."] },
+    "RU": { "name": "Russia", "currency": "RUB", "swift": "partial", "cards": false, "processors": false,
+            "notes": ["Most large Russian banks are cut off from SWIFT (EU decisions since 2022) and listed by the US, EU and UK.",
+                      "Visa, Mastercard, PayPal, Stripe and most remitters have suspended Russian business; Russian-issued cards do not work abroad.",
+                      "Some smaller banks remain on SWIFT. Each one must be screened, and many Western correspondent banks will not process Russia-linked payments at all."] },
+    "BY": { "name": "Belarus", "currency": "BYN", "swift": "partial", "cards": false, "processors": false,
+            "notes": ["Several Belarusian banks are cut off from SWIFT and listed."] },
+    "IR": { "name": "Iran", "currency": "IRR", "swift": "none", "cards": false, "processors": false,
+            "notes": ["Iranian banks are disconnected from SWIFT."] },
+    "KP": { "name": "North Korea", "currency": "KPW", "swift": "none", "cards": false, "processors": false },
+    "CU": { "name": "Cuba", "currency": "CUP", "swift": "full", "cards": false, "processors": false },
+    "SY": { "name": "Syria", "currency": "SYP", "swift": "partial", "cards": false, "processors": false },
+    "VE": { "name": "Venezuela", "currency": "VES", "swift": "full", "cards": true, "processors": false },
+    "MM": { "name": "Myanmar", "currency": "MMK", "swift": "full", "cards": true, "processors": false },
+    "AF": { "name": "Afghanistan", "currency": "AFN", "swift": "partial", "cards": false, "processors": false }
+  },
+
+  "sepa_zone": ["AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE",
+                "IS","LI","NO","CH","GB","MC","SM","AD","VA","JE","GG","IM"],
+
+  "rails": [
+    { "id": "UPI", "name": "UPI", "scope": "domestic", "countries": ["IN"], "currency": "INR", "max": 100000, "settlement": "instant, 24x7", "cost": "free for most bank-to-bank; MDR may apply on some merchant categories", "rank": 1,
+      "note": "Per-transaction cap is ₹1 lakh for most payments (higher for some categories). Collect: UPI intent link or QR with the invoice number in tr." },
+    { "id": "IMPS", "name": "IMPS", "scope": "domestic", "countries": ["IN"], "currency": "INR", "max": 500000, "settlement": "instant, 24x7", "cost": "low bank fee", "rank": 2 },
+    { "id": "NEFT", "name": "NEFT", "scope": "domestic", "countries": ["IN"], "currency": "INR", "settlement": "half-hourly batches, 24x7", "cost": "free or low", "rank": 3 },
+    { "id": "RTGS", "name": "RTGS", "scope": "domestic", "countries": ["IN"], "currency": "INR", "min": 200000, "settlement": "real time, 24x7", "cost": "low bank fee", "rank": 2 },
+    { "id": "VA", "name": "Virtual account (NEFT/RTGS/IMPS to a payer-specific account number)", "scope": "domestic", "countries": ["IN"], "currency": "INR", "settlement": "as the rail used", "cost": "bank fee per credit", "rank": 2, "collect_only": true,
+      "note": "Each customer gets its own account number, so the credit identifies the payer without a remittance advice." },
+    { "id": "ACH", "name": "ACH (same day or next day)", "scope": "domestic", "countries": ["US"], "currency": "USD", "settlement": "same business day or next", "cost": "lowest", "rank": 3 },
+    { "id": "RTP", "name": "RTP (The Clearing House)", "scope": "domestic", "countries": ["US"], "currency": "USD", "max": 10000000, "settlement": "instant, 24x7", "cost": "low", "rank": 1, "note": "Both banks must be on RTP." },
+    { "id": "FEDNOW", "name": "FedNow", "scope": "domestic", "countries": ["US"], "currency": "USD", "max": 1000000, "settlement": "instant, 24x7", "cost": "low", "rank": 1, "note": "Both banks must be on FedNow; banks may set lower limits." },
+    { "id": "FEDWIRE", "name": "Fedwire", "scope": "domestic", "countries": ["US"], "currency": "USD", "settlement": "same day, business hours", "cost": "higher wire fee", "rank": 4 },
+    { "id": "FPS", "name": "Faster Payments", "scope": "domestic", "countries": ["GB"], "currency": "GBP", "max": 1000000, "settlement": "seconds, 24x7", "cost": "free or low", "rank": 1 },
+    { "id": "BACS", "name": "Bacs", "scope": "domestic", "countries": ["GB"], "currency": "GBP", "settlement": "3 business days", "cost": "lowest", "rank": 4 },
+    { "id": "CHAPS", "name": "CHAPS", "scope": "domestic", "countries": ["GB"], "currency": "GBP", "settlement": "same day", "cost": "higher", "rank": 3 },
+    { "id": "SEPA_INST", "name": "SEPA Instant Credit Transfer", "scope": "sepa", "currency": "EUR", "settlement": "under 10 seconds, 24x7", "cost": "no more than a standard SEPA transfer (EU Instant Payments Regulation)", "rank": 1 },
+    { "id": "SEPA_SCT", "name": "SEPA Credit Transfer", "scope": "sepa", "currency": "EUR", "settlement": "next business day", "cost": "low", "rank": 2 },
+    { "id": "TARGET2", "name": "TARGET2 (T2) high-value", "scope": "sepa", "currency": "EUR", "settlement": "real time, business hours", "cost": "higher", "rank": 4 },
+    { "id": "PIX", "name": "Pix", "scope": "domestic", "countries": ["BR"], "currency": "BRL", "settlement": "instant, 24x7", "cost": "free or low", "rank": 1 },
+    { "id": "SPEI", "name": "SPEI", "scope": "domestic", "countries": ["MX"], "currency": "MXN", "settlement": "seconds", "cost": "low", "rank": 1 },
+    { "id": "FAST", "name": "FAST / PayNow", "scope": "domestic", "countries": ["SG"], "currency": "SGD", "max": 200000, "settlement": "instant, 24x7", "cost": "free", "rank": 1 },
+    { "id": "NPP", "name": "NPP / PayTo / PayID", "scope": "domestic", "countries": ["AU"], "currency": "AUD", "settlement": "instant, 24x7", "cost": "low", "rank": 1 },
+    { "id": "INTERAC", "name": "Interac e-Transfer", "scope": "domestic", "countries": ["CA"], "currency": "CAD", "max": 25000, "settlement": "minutes", "cost": "low", "rank": 2 },
+    { "id": "LYNX", "name": "Lynx", "scope": "domestic", "countries": ["CA"], "currency": "CAD", "settlement": "same day", "cost": "higher", "rank": 3 },
+    { "id": "UAEFTS", "name": "UAEFTS / Aani", "scope": "domestic", "countries": ["AE"], "currency": "AED", "settlement": "same day (Aani instant)", "cost": "low", "rank": 1 },
+    { "id": "CNAPS", "name": "CNAPS (HVPS / IBPS)", "scope": "domestic", "countries": ["CN"], "currency": "CNY", "settlement": "same day or instant", "cost": "low", "rank": 1 },
+    { "id": "FPS_HK", "name": "FPS (Hong Kong)", "scope": "domestic", "countries": ["HK"], "currency": "HKD", "settlement": "instant, 24x7", "cost": "free", "rank": 1 },
+    { "id": "ZENGIN", "name": "Zengin", "scope": "domestic", "countries": ["JP"], "currency": "JPY", "settlement": "same day", "cost": "low", "rank": 1 },
+    { "id": "SBP", "name": "SBP (Russia Faster Payments)", "scope": "domestic", "countries": ["RU"], "currency": "RUB", "settlement": "instant", "cost": "low", "rank": 1, "note": "Domestic Russian rail; foreign businesses cannot use it directly." },
+
+    { "id": "SWIFT", "name": "SWIFT wire (gpi), direct to the beneficiary's bank", "scope": "cross_border", "settlement": "minutes to 2 business days", "cost": "sender and intermediary fees (OUR / SHA / BEN)", "rank": 5 },
+    { "id": "UPI_PAYNOW", "name": "UPI-PayNow link (India-Singapore)", "scope": "pair", "pairs": [["IN","SG"]], "settlement": "instant", "cost": "low", "rank": 2, "max": 100000, "max_currency": "INR",
+      "note": "Person-to-person remittance link with daily caps; not for B2B invoices." },
+    { "id": "SRVA", "name": "INR via Special Rupee Vostro Account (RBI)", "scope": "inr_trade", "currency": "INR", "settlement": "same day once the vostro is funded", "cost": "bank fees", "rank": 4,
+      "note": "RBI framework (July 2022) for trade invoiced and settled in rupees. The partner-country bank holds a rupee vostro account with an Indian AD bank; legal under Indian law for any country, including Russia." },
+    { "id": "CIPS", "name": "CIPS (RMB cross-border)", "scope": "currency", "currency": "CNY", "settlement": "same day", "cost": "bank fees", "rank": 4 },
+    { "id": "SPFS", "name": "SPFS (Bank of Russia messaging)", "scope": "russia", "settlement": "varies", "cost": "varies", "rank": 9,
+      "note": "Russia's alternative to SWIFT. Never offered by default." },
+    { "id": "CORRESPONDENT", "name": "SWIFT via a correspondent bank in a third country (indirect)", "scope": "indirect", "settlement": "1 to 5 business days", "cost": "several intermediary fees", "rank": 7,
+      "note": "When the beneficiary bank has no direct relationship with yours, a correspondent in a third country passes the payment on. Legal only when every party and every bank in the chain is screened, the purpose is permitted, and the message carries full payer, payee and destination data (FATF Recommendation 16). Routing through a third country to hide the destination or a listed party is sanctions evasion, which is a crime." },
+    { "id": "CARD", "name": "Card payment through a payment processor", "scope": "processor", "settlement": "processor pays out T+1 to T+3, net of fees", "cost": "MDR (card fees) plus cross-border and FX fees", "rank": 6 },
+    { "id": "LOCAL_COLLECTION", "name": "Local collection account through a processor (pay by local transfer in the payer's country)", "scope": "processor_local", "settlement": "T+0 to T+2, converted and paid out", "cost": "FX margin and a small fee", "rank": 3 }
+  ],
+
+  "processors": [
+    { "id": "razorpay", "name": "Razorpay", "merchant_countries": ["IN", "MY"], "methods": ["UPI", "CARD", "NETBANKING", "WALLET", "EMI", "INTL_CARD"], "local_collection_currencies": [], "settlement": "T+2 business days (instant settlement available)" },
+    { "id": "cashfree", "name": "Cashfree Payments", "merchant_countries": ["IN"], "methods": ["UPI", "CARD", "NETBANKING", "WALLET", "INTL_CARD"], "local_collection_currencies": [], "settlement": "T+1 to T+2" },
+    { "id": "payu", "name": "PayU", "merchant_countries": ["IN", "PL", "ZA", "TR"], "methods": ["UPI", "CARD", "NETBANKING", "WALLET"], "local_collection_currencies": [], "settlement": "T+2" },
+    { "id": "stripe", "name": "Stripe", "merchant_countries": ["US","CA","GB","IE","DE","FR","NL","ES","IT","BE","AT","PT","FI","LU","PL","SE","DK","CH","NO","AU","SG","HK","JP","AE","MX","BR","IN"],
+      "methods": ["CARD", "ACH_DEBIT", "SEPA_DEBIT", "BANK_TRANSFER", "WALLET"], "local_collection_currencies": ["USD","EUR","GBP","JPY","MXN"], "settlement": "T+2 (varies by country)" },
+    { "id": "adyen", "name": "Adyen", "merchant_countries": ["US","CA","GB","IE","DE","FR","NL","ES","IT","BE","AT","PT","FI","LU","PL","SE","DK","CH","NO","AU","SG","HK","JP","AE","BR","MX","IN"],
+      "methods": ["CARD", "LOCAL_METHODS", "BANK_TRANSFER", "WALLET"], "local_collection_currencies": ["USD","EUR","GBP","AUD","SGD"], "settlement": "T+1 to T+3 per contract" },
+    { "id": "paypal", "name": "PayPal", "merchant_countries": ["US","CA","GB","IE","DE","FR","NL","ES","IT","BE","AT","PT","FI","LU","PL","SE","DK","CH","NO","AU","SG","HK","JP","AE","MX","BR","IN"],
+      "methods": ["PAYPAL_WALLET", "CARD"], "local_collection_currencies": [], "settlement": "to the PayPal balance at once; withdraw to the bank" },
+    { "id": "wise", "name": "Wise Business", "merchant_countries": ["US","GB","IE","DE","FR","NL","ES","IT","BE","AT","PT","FI","LU","PL","SE","DK","CH","NO","AU","SG","HK","JP","AE","CA","IN"],
+      "methods": ["LOCAL_RECEIVE_ACCOUNT"], "local_collection_currencies": ["USD","EUR","GBP","AUD","CAD","SGD","NZD","HUF","TRY","RON","JPY"], "settlement": "on receipt; convert and withdraw" },
+    { "id": "airwallex", "name": "Airwallex", "merchant_countries": ["AU","HK","SG","GB","US","CA","NL","DE","FR","IE","JP","AE","MY","NZ"],
+      "methods": ["LOCAL_RECEIVE_ACCOUNT", "CARD"], "local_collection_currencies": ["USD","EUR","GBP","AUD","CAD","HKD","SGD","JPY","CNY","NZD"], "settlement": "on receipt; convert and withdraw" }
+  ],
+  "processor_blocked_countries": ["CU", "IR", "KP", "RU", "BY", "SY"],
+
+  "listed_parties": [
+    { "name": "Sberbank", "aliases": ["Sberbank of Russia", "PJSC Sberbank"], "bic_prefix": "SABRRUMM", "country": "RU", "regimes": ["US","EU","UK","CH","CA","AU","JP"] },
+    { "name": "VTB Bank", "aliases": ["VTB"], "bic_prefix": "VTBRRUMM", "country": "RU", "regimes": ["US","EU","UK","CH","CA","AU","JP"] },
+    { "name": "Gazprombank", "aliases": [], "bic_prefix": "GAZPRUMM", "country": "RU", "regimes": ["US","UK","CA"] },
+    { "name": "Alfa-Bank", "aliases": ["Alfa Bank"], "bic_prefix": "ALFARUMM", "country": "RU", "regimes": ["US","EU","UK","CA"] },
+    { "name": "Promsvyazbank", "aliases": ["PSB"], "bic_prefix": "PRMSRUMM", "country": "RU", "regimes": ["US","EU","UK","CA"] },
+    { "name": "Sovcombank", "aliases": [], "bic_prefix": "SOMRRUMM", "country": "RU", "regimes": ["US","EU","UK"] },
+    { "name": "Rosneft", "aliases": ["Rosneft Oil Company"], "country": "RU", "regimes": ["US","UK"] },
+    { "name": "Lukoil", "aliases": ["PJSC Lukoil"], "country": "RU", "regimes": ["US","UK"] },
+    { "name": "Belarusbank", "aliases": [], "bic_prefix": "AKBBBY2X", "country": "BY", "regimes": ["US","EU","UK"] },
+    { "name": "Bank Melli Iran", "aliases": ["Bank Melli"], "bic_prefix": "MELIIRTH", "country": "IR", "regimes": ["US","EU","UK"] },
+    { "name": "Foreign Trade Bank of the DPRK", "aliases": ["Foreign Trade Bank"], "bic_prefix": "FTBDKPPY", "country": "KP", "regimes": ["UN","US","EU","UK"] }
+  ],
+
+  "permitted_purpose_notes": {
+    "humanitarian": "Humanitarian purposes are covered by general licenses or exemptions in most regimes; keep the evidence.",
+    "medicine": "Medicine and medical devices: covered by general licenses in US Russia and Iran programs, within their limits.",
+    "agriculture": "Agricultural commodities: covered by general licenses in US Russia and Iran programs, within their limits.",
+    "food": "Food: generally permitted under general licenses; screen every party.",
+    "telecom": "Telecoms and internet services: covered by general licenses in several US programs.",
+    "personal_remittance": "Personal, non-commercial remittances to non-listed individuals are covered by general licenses in several US programs."
+  }
+}

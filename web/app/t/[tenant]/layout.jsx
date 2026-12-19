@@ -6,12 +6,16 @@ import { useParams, usePathname } from "next/navigation";
 const tabs = [
   ["", "Overview"],
   ["/attention", "Needs attention"],
+  ["/collections", "Collections"],
   ["/customers", "Customers"],
   ["/orders", "Orders"],
   ["/payments", "Detected payments"],
   ["/receipts", "Receipts"],
   ["/bank", "Bank files"],
   ["/invoices", "Invoices"],
+  ["/market", "AR marketplace"],
+  ["/requests", "Payment requests"],
+  ["/routes", "Routes"],
   ["/payables", "Payables"],
   ["/templates", "Templates"],
 ];

@@ -45,7 +45,10 @@ export default function Invoices() {
                 <td>{i.dueDate}</td>
                 <td className="n"><Money cents={i.amountCents} currency={i.currency} /></td>
                 <td className="n">{i.openCents === 0 ? <span className="badge good">Paid</span> : <Money cents={i.openCents} currency={i.currency} />}</td>
-                <td>{i.printable ? <button className="link" onClick={() => setOpen(i.invoiceId)}>View</button> : null}</td>
+                <td>
+                  {i.printable ? <button className="link" onClick={() => setOpen(i.invoiceId)}>View</button> : null}{" "}
+                  {i.openCents > 0 ? <a className="link" href={`/t/${tenant}/requests?invoice=${encodeURIComponent(i.invoiceId)}`}>Request payment</a> : null}
+                </td>
               </tr>
             ))}
           </tbody>

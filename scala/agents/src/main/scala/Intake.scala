@@ -12,8 +12,8 @@ import javax.crypto.spec.SecretKeySpec
   * console uploads) and the signatures each sender uses. The HTTP endpoint and the inbox watcher live in the API
   * service (i2c.server.Intake); this part is shared with the command line (seed, synth, the event simulator). */
 object Intake:
-  val kinds = List("upi_psp", "bank_api", "swift", "h2h_sftp", "upload")
-  val signatures = List("i2c", "razorpay", "cashfree")
+  val kinds = List("upi_psp", "bank_api", "swift", "h2h_sftp", "upload", "processor")
+  val signatures = List("i2c", "razorpay", "cashfree", "stripe")
 
   def newSecret(): String =
     val b = new Array[Byte](24); java.security.SecureRandom().nextBytes(b)
@@ -72,8 +72,10 @@ object Intake:
   /** Headers a sender adds, by scheme:
     *   i2c      X-I2C-Timestamp: unix seconds;  X-I2C-Signature: sha256=hex(HMAC(secret, timestamp + "." + body))
     *   razorpay X-Razorpay-Signature: hex(HMAC(secret, body))
-    *   cashfree x-webhook-timestamp; x-webhook-signature: base64(HMAC(secret, timestamp + body)) */
+    *   cashfree x-webhook-timestamp; x-webhook-signature: base64(HMAC(secret, timestamp + body))
+    *   stripe   Stripe-Signature: t=timestamp,v1=hex(HMAC(secret, timestamp + "." + body)) */
   def sign(scheme: String, secret: String, body: Array[Byte], ts: Long): Map[String, String] = scheme match
+    case "stripe" => Map("Stripe-Signature" -> s"t=$ts,v1=${java.util.HexFormat.of().formatHex(hmac(secret, s"$ts.".getBytes(UTF_8) ++ body))}")
     case "razorpay" => Map("X-Razorpay-Signature" -> java.util.HexFormat.of().formatHex(hmac(secret, body)))
     case "cashfree" => Map("x-webhook-timestamp" -> ts.toString,
       "x-webhook-signature" -> java.util.Base64.getEncoder.encodeToString(hmac(secret, ts.toString.getBytes(UTF_8) ++ body)))
@@ -96,6 +98,15 @@ object Intake:
             if fresh(ts).isEmpty then Some("stale or bad timestamp")
             else if same(sig.trim, java.util.Base64.getEncoder.encodeToString(hmac(secret, ts.trim.getBytes(UTF_8) ++ body))) then None else Some("bad signature")
           case _ => Some("missing x-webhook-timestamp or x-webhook-signature")
+      case "stripe" =>
+        header("Stripe-Signature").map(_.split(',').toList.flatMap(_.split("=", 2) match { case Array(k, v) => Some(k.trim -> v.trim); case _ => None })) match
+          case None => Some("missing Stripe-Signature")
+          case Some(parts) =>
+            parts.find(_._1 == "t").map(_._2).flatMap(fresh) match
+              case None => Some("stale or bad timestamp")
+              case Some(t) =>
+                val want = sign("stripe", secret, body, t)("Stripe-Signature").split("v1=")(1)
+                if parts.filter(_._1 == "v1").exists(p => same(p._2.toLowerCase, want)) then None else Some("bad signature")
       case _ =>
         (header("X-I2C-Timestamp"), header("X-I2C-Signature")) match
           case (Some(ts), Some(sig)) =>

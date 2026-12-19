@@ -285,3 +285,20 @@ tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--panel); }
 td.wrap { white-space: pre-wrap; word-break: break-word; max-width: 520px; }
 table.audit td { vertical-align: top; }
+
+/* ---------- payment requests ---------- */
+.paymodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 8px 0 16px; }
+.paymode { border: 1px solid var(--line, #d8dde3); border-radius: 8px; padding: 12px; background: var(--card, #fff); }
+.paymode-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+.paymode .qr { width: 160px; height: 160px; display: block; margin: 8px 0; }
+.paymode .instr { margin: 8px 0; }
+.paymode .instr div { display: flex; gap: 8px; justify-content: space-between; border-bottom: 1px dotted var(--line, #e3e6ea); padding: 2px 0; }
+.paymode .instr dt { color: var(--muted, #667); font-size: 0.85em; }
+.paymode .instr dd { margin: 0; text-align: right; word-break: break-all; }
+.paymode a.button { display: inline-block; padding: 6px 12px; border-radius: 6px; background: var(--accent, #1f4e79); color: #fff; text-decoration: none; margin-top: 4px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; margin: 8px 0; }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0; }
+.page.pay { max-width: 960px; margin: 0 auto; }
+.routes-table td { vertical-align: top; }
+.verdict { font-size: 1.1em; padding: 10px 14px; border-radius: 8px; margin: 12px 0; }

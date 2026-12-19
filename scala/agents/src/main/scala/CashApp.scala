@@ -132,7 +132,10 @@ object CashApp:
             "file" -> item.obj.get("source_file").getOrElse(ujson.Null)))
           !done.contains(ref)
         case Detected.Sighting.Known(_) => !done.contains(ref) && (!onlyNew || !hasCase.contains(ref))
-      if todo then // idempotent re-runs: never touch a posted payment again
+      // a processor's payout (Razorpay, Stripe ...) is not a customer payment: it settles payments already posted
+      val payout = todo && (try PaymentRequests.claimBankCredit(tenant, item) catch case e: Exception => { println(s"  ! payout check: ${e.getMessage}"); false })
+      if payout then counts("processor_payout") = counts.getOrElse("processor_payout", 0) + 1
+      if todo && !payout then // idempotent re-runs: never touch a posted payment again
         val c = process(mcp, tenant, runId, item, settings)
         c("detected_via") = channel
         saveCase(tenant, c)
@@ -141,6 +144,7 @@ object CashApp:
         println(f"  ${c("payment_ref").str.take(38)}%-38s ${c("rail").str}%-6s ${Explain.money(c("amount_cents").num.toLong, c("currency").str)}%18s  " +
           f"${c("exception_type").str}%-14s conf ${c("confidence").num}%.2f  -> ${c("status").str}")
     if again > 0 then println(s"  $again payment(s) already detected from another source (counted once)")
+    try PaymentRequests.refreshAll(tenant) catch case e: Exception => println(s"  ! payment requests not refreshed: ${e.getMessage}")
     println("summary: " + (if counts.isEmpty then "nothing new" else counts.map((k, v) => s"$k $v").mkString(", ")))
 
   /** One audit record per decision: what was matched, how sure, the rule that applied, and what happened. */

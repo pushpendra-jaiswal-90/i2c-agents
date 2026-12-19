@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
-import { DocFrame, ErrorNote, Loading, useAction, useLoad, useName } from "@/components/ui";
+import { DocFrame, ErrorNote, Loading, useAction, useLoad } from "@/components/ui";
 
 export default function Templates() {
   const { tenant } = useParams();
@@ -11,7 +12,7 @@ export default function Templates() {
   const info = useLoad(() => I2C.template(tenant, docType), [tenant, docType]);
   const [body, setBody] = useState("");
   const [preview, setPreview] = useState(null);
-  const [author, setAuthor] = useName("i2c.approver");
+  const { name: author, can } = useWorkspace();
   const act = useAction();
 
   useEffect(() => {
@@ -54,8 +55,8 @@ export default function Templates() {
             <textarea className="code" spellCheck={false} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Template source" />
             <div className="row">
               <button className="secondary" disabled={!!act.busy} onClick={runPreview}>{act.busy === "preview" ? "Checking…" : "Check and preview"}</button>
-              <label>Published by <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Your name" /></label>
-              <button disabled={!!act.busy || !dirty} onClick={publish} title={dirty ? "" : "Edit the template first"}>
+              <label>Published by <strong>{author}</strong></label>
+              <button disabled={!can("manager") || !!act.busy || !dirty} onClick={publish} title={dirty ? "" : "Edit the template first"}>
                 {act.busy === "save" ? "Publishing…" : "Publish new version"}
               </button>
               {dirty ? <button className="link" onClick={() => setBody(info.data.body)}>Discard changes</button> : null}

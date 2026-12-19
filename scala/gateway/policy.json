@@ -1,5 +1,10 @@
 {
-  "approval_thresholds": { "USD": 25000000, "EUR": 25000000, "INR": 2000000000, "default": 25000000 },
+  "approval_thresholds": {
+    "USD": 25000000,
+    "EUR": 25000000,
+    "INR": 2000000000,
+    "default": 25000000
+  },
   "agents": {
     "cash-application": {
       "allow": [
@@ -47,7 +52,8 @@
         "erp-ap/apply_bank_debits",
         "erp-ap/get_payment_advice",
         "erp-ap/get_document_template",
-        "documents/render_document"
+        "documents/render_document",
+        "payments/route_options"
       ]
     },
     "credit-risk": {
@@ -60,14 +66,35 @@
       ]
     },
     "payment-intake": {
-      "allow": ["bank-remittance/parse_statement"]
+      "allow": [
+        "bank-remittance/parse_statement"
+      ]
     },
     "collections": {
-      "allow": ["erp-ar/get_open_items"]
+      "allow": [
+        "erp-ar/get_open_items"
+      ]
+    },
+    "payment-requests": {
+      "allow": [
+        "payments/route_options",
+        "payments/build_payment_request",
+        "payments/parse_processor_event",
+        "payments/sample_processor_event",
+        "payments/list_processors",
+        "erp-ar/post_application"
+      ]
     }
   },
   "write_tools": {
-    "erp-ar/post_application": { "amount_argument": "total_cents", "currency_argument": "currency" },
-    "erp-ap/release_payment_run": { "amount_argument": "total_cents", "currency_argument": "currency", "always_approve": true }
+    "erp-ar/post_application": {
+      "amount_argument": "total_cents",
+      "currency_argument": "currency"
+    },
+    "erp-ap/release_payment_run": {
+      "amount_argument": "total_cents",
+      "currency_argument": "currency",
+      "always_approve": true
+    }
   }
 }

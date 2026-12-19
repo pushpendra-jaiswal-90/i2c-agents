@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { ErrorNote, Loading, useAction, useLoad } from "@/components/ui";
 
@@ -18,6 +19,7 @@ const formats = [
 export default function BankFiles() {
   const { tenant } = useParams();
   const files = useLoad(() => I2C.bankFiles(tenant), [tenant]);
+  const { can } = useWorkspace();
   const act = useAction();
   const input = useRef(null);
   const [added, setAdded] = useState(null);
@@ -42,11 +44,11 @@ export default function BankFiles() {
           </p>
         </div>
         <div className="actions">
-          <label className="button">
+          {can("operator") && <label className="button">
             {act.busy === "upload" ? "Uploading…" : "Upload a bank file"}
             <input ref={input} type="file" hidden onChange={(e) => upload(e.target.files[0])}
               accept=".xml,.sta,.940,.fin,.json,.csv,.tsv,.txt,.bai,.bai2,.820" />
-          </label>
+          </label>}
         </div>
       </div>
       <ErrorNote error={act.error || files.error} />

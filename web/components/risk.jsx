@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
-import { Badge, ErrorNote, Money, useAction, useName } from "@/components/ui";
+import { Badge, ErrorNote, Money, useAction } from "@/components/ui";
 
 /** A credit decision with its numbers, reasons and conditions. */
 export function DecisionCard({ d, currency }) {
@@ -34,11 +35,11 @@ export function DecisionCard({ d, currency }) {
 
 /** A person releases, holds or asks prepayment for an order. Recorded with their name, through the credit-risk agent. */
 export function OverrideForm({ tenant, order, onDone }) {
-  const [person, setPerson] = useName("i2c.approver");
+  const { name: person, can } = useWorkspace();
   const [status, setStatus] = useState(order.status === "held" || order.status === "prepay_requested" ? "approved" : "held");
   const act = useAction();
   const canChange = ["pending_credit", "held", "prepay_requested"].includes(order.status);
-  if (!canChange) return null;
+  if (!can("approver") || !canChange) return null;
   return (
     <form className="row override" onSubmit={(e) => { e.preventDefault(); act.run("save", () => I2C.overrideOrder(tenant, order.orderId, status, person), onDone); }}>
       <label>Decision
@@ -47,7 +48,7 @@ export function OverrideForm({ tenant, order, onDone }) {
         </select>
       </label>
       <label>Your name
-        <input value={person} onChange={(e) => setPerson(e.target.value)} placeholder="Credit manager" />
+        <strong>{person}</strong>
       </label>
       <button type="submit" disabled={!!act.busy}>{act.busy ? "Saving…" : "Record decision"}</button>
       <ErrorNote error={act.error} />

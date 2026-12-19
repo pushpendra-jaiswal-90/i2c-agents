@@ -1,0 +1,15 @@
+{
+  "_comment": "PayPal webhooks (Orders v2 captures). Amounts in major units. Put the payment request id in custom_id. Funds land in the PayPal balance; a withdrawal shows on the bank statement.",
+  "id": "paypal", "name": "PayPal", "signature": "i2c",
+  "event_field": "event_type", "amount_minor": false, "default_currency": "USD",
+  "kinds": {
+    "captured": { "events": ["PAYMENT.CAPTURE.COMPLETED"],
+      "fields": { "id": "resource.id", "amount": "resource.amount.value", "currency": "resource.amount.currency_code", "request_ref": "resource.custom_id|resource.invoice_id",
+                  "fee": "resource.seller_receivable_breakdown.paypal_fee.value" } },
+    "failed": { "events": ["PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.DECLINED"],
+      "fields": { "id": "resource.id", "amount": "resource.amount.value", "currency": "resource.amount.currency_code", "request_ref": "resource.custom_id" } },
+    "refunded": { "events": ["PAYMENT.CAPTURE.REFUNDED"],
+      "fields": { "id": "resource.id", "amount": "resource.amount.value", "currency": "resource.amount.currency_code", "request_ref": "resource.custom_id",
+                  "payment_id": "resource.capture_id" } }
+  }
+}

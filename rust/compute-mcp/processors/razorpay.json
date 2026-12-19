@@ -1,0 +1,20 @@
+{
+  "_comment": "Razorpay webhooks (payment links, payments, refunds, settlements). Amounts in paise. Field paths follow Razorpay's documented payloads; compare with a sample from your dashboard before going live. A path may list alternatives with |.",
+  "id": "razorpay", "name": "Razorpay", "signature": "razorpay",
+  "event_field": "event", "amount_minor": true, "default_currency": "INR",
+  "kinds": {
+    "captured": { "events": ["payment.captured", "payment_link.paid"],
+      "fields": { "id": "payload.payment.entity.id", "amount": "payload.payment.entity.amount", "currency": "payload.payment.entity.currency",
+                  "request_ref": "payload.payment.entity.notes.request_id|payload.payment_link.entity.reference_id", "method": "payload.payment.entity.method",
+                  "utr": "payload.payment.entity.acquirer_data.rrn|payload.payment.entity.acquirer_data.utr", "fee": "payload.payment.entity.fee", "tax": "payload.payment.entity.tax" } },
+    "failed": { "events": ["payment.failed"],
+      "fields": { "id": "payload.payment.entity.id", "amount": "payload.payment.entity.amount", "currency": "payload.payment.entity.currency",
+                  "request_ref": "payload.payment.entity.notes.request_id", "method": "payload.payment.entity.method", "error": "payload.payment.entity.error_description" } },
+    "refunded": { "events": ["refund.processed"],
+      "fields": { "id": "payload.refund.entity.id", "payment_id": "payload.refund.entity.payment_id", "amount": "payload.refund.entity.amount",
+                  "currency": "payload.refund.entity.currency", "request_ref": "payload.refund.entity.notes.request_id" } },
+    "settled": { "events": ["settlement.processed"],
+      "fields": { "id": "payload.settlement.entity.id", "amount": "payload.settlement.entity.amount", "fee": "payload.settlement.entity.fees",
+                  "tax": "payload.settlement.entity.tax", "utr": "payload.settlement.entity.utr", "payment_ids": "payload.settlement.entity.payment_ids" } }
+  }
+}

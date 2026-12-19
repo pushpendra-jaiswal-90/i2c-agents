@@ -2,6 +2,7 @@ package i2c.agents
 
 import java.nio.file.{Files, Path}
 import java.util.UUID
+import i2c.api.RouteQuery
 
 /** AP payments agent: propose a run, wait for a named approver, release it, build the bank file,
   * send payment advices, then apply the bank's status (pain.002) or statement debits. */
@@ -11,13 +12,40 @@ object Payables:
 
   def propose(tenant: String, asOf: String, execDate: String): Unit =
     val mcp = Mcp(agentId, newRun(), tenant)
-    val r = mcp.call("erp-ap", "propose_payment_run", ujson.Obj("tenant_id" -> tenant, "as_of" -> asOf, "execution_date" -> execDate))
+    val blocked = routeCheck(mcp, tenant, asOf)
+    val r = mcp.call("erp-ap", "propose_payment_run", ujson.Obj("tenant_id" -> tenant, "as_of" -> asOf, "execution_date" -> execDate,
+      "blocked_vendors" -> ujson.Arr.from(blocked.map((v, why) => ujson.Obj("vendor_id" -> v, "reason" -> why)))))
     for run <- r("runs").arr do
       println(s"${run("run_id").str}: ${run("payments").arr.size} payment(s), ${Explain.money(run("total_cents").num.toLong, run("currency").str)} (draft, needs approval)")
       for p <- run("payments").arr do
         println(f"  ${p("payment_id").str}%-28s ${p("vendor_name").str.take(28)}%-28s ${p("rail").str}%-6s ${Explain.money(p("amount_cents").num.toLong, run("currency").str)}%16s" +
           (if p("tds_cents").num > 0 then s"  TDS ${Explain.money(p("tds_cents").num.toLong, run("currency").str)}" else ""))
     for x <- r("excluded").arr do println(s"  left out ${x("bill_id").str} (${x("vendor_id").str}): ${x("reason").str}")
+
+  /** Before a run: every vendor with a bill due is checked with route_options (sanctions regimes for both countries and
+    * the currency, screening of the vendor and its bank, an open rail). Prohibited vendors are never paid; vendors that
+    * need a review or a license wait until compliance records a clearance (`route clear`). */
+  def routeCheck(mcp: Mcp, tenant: String, asOf: String): List[(String, String)] =
+    PaymentRequests.migrate()
+    val home = Db.use(db => Db.rows(db, "SELECT country FROM tenants WHERE tenant_id=?", tenant)(_.getString(1))).head
+    val due = Db.use(db => Db.rows(db,
+      """SELECT v.vendor_id, v.name, v.country, v.bank_id, b.currency, sum(b.open_cents) FROM bills b JOIN vendors v USING (vendor_id)
+         WHERE b.tenant_id=? AND b.open_cents > 0 AND b.due_date <= ?::date GROUP BY 1,2,3,4,5 ORDER BY 1""", tenant, asOf)(r =>
+      (r.getString(1), r.getString(2), r.getString(3), Option(r.getString(4)), r.getString(5), r.getLong(6))))
+    due.flatMap { (vid, name, country, bankId, ccy, amount) =>
+      val q = RouteQuery(home, country, ccy, amount.max(1L), "pay", Some(name), bankId.filter(_ => country != "IN"))
+      val ans = PaymentRequests.routeAnswer(mcp.call("payments", "route_options", PaymentRequests.routeQueryJson(q)))
+      val cleared = PaymentRequests.clearance(tenant, s"vendor:$vid")
+      ans.verdict match
+        case "available" => None
+        case "prohibited" =>
+          Audit.log(tenant, s"agent:$agentId", "route.blocked", s"vendor:$vid", ujson.Obj("verdict" -> ans.verdict, "summary" -> ans.summary, "currency" -> ccy, "country" -> country))
+          Some(vid -> s"route prohibited: ${ans.summary}")
+        case v if cleared.isDefined => None
+        case v =>
+          Audit.log(tenant, s"agent:$agentId", "route.held", s"vendor:$vid", ujson.Obj("verdict" -> v, "summary" -> ans.summary, "currency" -> ccy, "country" -> country))
+          Some(vid -> s"compliance review needed before paying (${ans.summary}) - clear it on the Routes page or with: i2c -t $tenant route-clear --vendor $vid --by NAME --note 'what was checked'")
+    }
 
   /** A named approver signs off the exact run total. */
   def approve(runId: String, approver: String): Unit = Db.use { db =>

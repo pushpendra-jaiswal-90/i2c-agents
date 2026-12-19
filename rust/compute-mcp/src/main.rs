@@ -1,7 +1,8 @@
 //! Rust MCP servers for the compute-heavy I2C work (AR and AP).
 //!   SERVER=bank-remittance  read bank files from any bank and format in INBOX_DIR; remittances; bank id checks
 //!   SERVER=scoring          deterministic payment matcher
-//!   SERVER=payments         AP: build pain.001 / bank upload files into OUTBOX_DIR; parse pain.002 status
+//!   SERVER=payments         AP: build pain.001 / bank upload files into OUTBOX_DIR; parse pain.002 status;
+//!                           route options per corridor (rails, sanctions regimes, screening); payment requests; processor events
 //!   SERVER=documents        per-tenant invoice / credit note / payment advice rendering; GST and e-invoice JSON
 mod bai2;
 mod edi820;
@@ -18,6 +19,8 @@ mod gst;
 mod documents;
 mod risk;
 mod detect;
+mod routing;
+mod collect;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -328,8 +331,51 @@ impl ServerHandler for BankRemittance {}
 #[derive(Clone)]
 pub struct Payments {
     outbox: PathBuf,
+    rules: Arc<routing::Rules>,
+    processors: Arc<Vec<collect::ProcessorProfile>>,
     tool_router: ToolRouter<Self>,
 }
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ProcessorEventRequest {
+    /// Processor id (razorpay, stripe, cashfree, payu, adyen, paypal, or your own profile's id).
+    pub processor: String,
+    /// The webhook body as received.
+    pub content: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct SampleEventRequest {
+    pub processor: String,
+    /// The event to write in the processor's own shape (kind: captured | failed | refunded | settled).
+    pub event: collect::ProcessorEvent,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct SampleEvent {
+    pub content: String,
+    pub signature: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ProcessorInfo {
+    pub id: String,
+    pub name: String,
+    pub signature: String,
+    pub kinds: Vec<String>,
+    pub merchant_countries: Vec<String>,
+    pub methods: Vec<String>,
+    pub settlement: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ProcessorList {
+    pub processors: Vec<ProcessorInfo>,
+    pub rules_as_of: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct Empty {}
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct BuildFileRequest {
@@ -363,8 +409,41 @@ pub struct StatusRequest {
 
 #[tool_router(router = tool_router)]
 impl Payments {
-    fn new(outbox: PathBuf) -> Self {
-        Self { outbox, tool_router: Self::tool_router() }
+    fn new(outbox: PathBuf, rules: Arc<routing::Rules>, processors: Arc<Vec<collect::ProcessorProfile>>) -> Self {
+        Self { outbox, rules, processors, tool_router: Self::tool_router() }
+    }
+
+    #[tool(name = "route_options", description = "Which ways can this payment legally move? For payer country -> payee country, currency and amount: the sanctions regimes that apply (UN, US, EU, UK, ... by party country and currency) and what each says, screening of the counterparty and its bank, and every rail (domestic, SEPA, SWIFT direct, a third-country correspondent, rupee vostro, CIPS, SPFS, card and local collection through processors) with available | needs_review | needs_license | prohibited | unavailable and the reasons. Never offers a route that hides a destination. Pure computation over the rules data.")]
+    async fn route_options(&self, Parameters(req): Parameters<routing::RouteRequest>) -> Result<Json<routing::RouteResult>, String> {
+        routing::route_options(&self.rules, &req).map(Json)
+    }
+
+    #[tool(name = "build_payment_request", description = "Build the ways a customer can pay one invoice, from the open routes (route_options) and the tenant's accounts: UPI intent link and QR, virtual account, bank transfer on the right rail, SEPA, SWIFT, rupee vostro, and card or local collection through connected processors. Every mode quotes the request id and invoice number. Modes that may not be offered are listed with the reason. Pure computation.")]
+    async fn build_payment_request(&self, Parameters(req): Parameters<collect::RequestInput>) -> Result<Json<collect::BuiltRequest>, String> {
+        collect::build_request(&req, &self.processors).map(Json)
+    }
+
+    #[tool(name = "parse_processor_event", description = "Read a payment processor webhook (Razorpay, Stripe, Cashfree, PayU, Adyen, PayPal or a custom profile) into normalized events: captured, failed, refunded, settled, with amounts in minor units, fees, the bank UTR and our request reference. Read-only.")]
+    async fn parse_processor_event(&self, Parameters(req): Parameters<ProcessorEventRequest>) -> Result<Json<collect::ParsedEvents>, String> {
+        let p = self.processors.iter().find(|p| p.id == req.processor).ok_or_else(|| format!("unknown_processor: {}", req.processor))?;
+        collect::parse_events(p, &req.content).map(Json)
+    }
+
+    #[tool(name = "sample_processor_event", description = "Write an event in a processor's own webhook shape, for tests and the demo simulator. Returns the body and the signature scheme to sign it with.")]
+    async fn sample_processor_event(&self, Parameters(req): Parameters<SampleEventRequest>) -> Result<Json<SampleEvent>, String> {
+        let p = self.processors.iter().find(|p| p.id == req.processor).ok_or_else(|| format!("unknown_processor: {}", req.processor))?;
+        Ok(Json(SampleEvent { content: collect::sample_event(p, &req.event)?, signature: p.signature.clone() }))
+    }
+
+    #[tool(name = "list_processors", description = "The processors this installation can read events from, with the countries they serve and how they settle.")]
+    async fn list_processors(&self, Parameters(_req): Parameters<Empty>) -> Result<Json<ProcessorList>, String> {
+        let list = self.processors.iter().map(|p| {
+            let meta = self.rules.processors.iter().find(|r| r.id == p.id);
+            ProcessorInfo { id: p.id.clone(), name: p.name.clone(), signature: p.signature.clone(), kinds: p.kinds.keys().cloned().collect(),
+                merchant_countries: meta.map(|m| m.merchant_countries.clone()).unwrap_or_default(), methods: meta.map(|m| m.methods.clone()).unwrap_or_default(),
+                settlement: meta.map(|m| m.settlement.clone()).unwrap_or_default() }
+        }).collect();
+        Ok(Json(ProcessorList { processors: list, rules_as_of: self.rules.as_of.clone() }))
     }
 
     #[tool(name = "build_payment_file", description = "Build the bank file for an approved AP payment run: ISO 20022 pain.001.001.09 (NEFT, RTGS, IMPS, UPI, SWIFT, SEPA) or a bank's bulk-upload CSV. Validates every IFSC/BIC/IBAN/VPA first, writes the file to the outbox for the bank channel, and returns it. Does not release money: the bank does, on its own approval.")]
@@ -592,7 +671,12 @@ async fn main() -> anyhow::Result<()> {
         }
         "payments" => {
             let outbox = PathBuf::from(std::env::var("OUTBOX_DIR").unwrap_or_else(|_| "/data/outbox".into()));
-            let svc = StreamableHttpService::new(move || Ok(Payments::new(outbox.clone())), sessions, config);
+            let rules_dir = std::env::var("CORRIDORS_DIR").ok().map(PathBuf::from);
+            let rules = Arc::new(routing::Rules::load(rules_dir.as_deref()).map_err(|e| anyhow::anyhow!(e))?);
+            let procs_dir = std::env::var("PROCESSOR_PROFILES_DIR").ok().map(PathBuf::from);
+            let processors = Arc::new(collect::load_profiles(procs_dir.as_deref()));
+            eprintln!("corridor rules as of {}; {} processor profiles", rules.as_of, processors.len());
+            let svc = StreamableHttpService::new(move || Ok(Payments::new(outbox.clone(), rules.clone(), processors.clone())), sessions, config);
             axum::Router::new().nest_service("/mcp", svc)
         }
         "documents" => {

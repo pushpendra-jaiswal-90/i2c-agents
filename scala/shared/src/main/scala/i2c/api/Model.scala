@@ -142,10 +142,16 @@ object Labels:
     "approved" -> "Approved", "paid" -> "Paid", "on_hold" -> "On hold", "open" -> "Open",
     "pending_credit" -> "Waiting for credit check", "approved_with_conditions" -> "Approved with conditions", "held" -> "Credit hold",
     "prepay_requested" -> "Prepayment asked", "invoiced" -> "Invoiced", "approve" -> "Approve", "approve_with_conditions" -> "Approve with conditions",
-    "hold" -> "Hold", "prepay" -> "Ask for prepayment", "high" -> "High", "medium" -> "Medium", "low" -> "Low", "critical" -> "Critical")
+    "hold" -> "Hold", "prepay" -> "Ask for prepayment", "high" -> "High", "medium" -> "Medium", "low" -> "Low", "critical" -> "Critical",
+    "compliance_review" -> "Compliance review", "partially_paid" -> "Partly paid", "expired" -> "Expired", "cancelled" -> "Cancelled",
+    "refunded" -> "Refunded", "none" -> "Not paid yet", "pending" -> "At the processor", "in_bank" -> "In our bank", "processed" -> "Paid out by processor",
+    "captured" -> "Captured", "failed" -> "Failed", "not_posted" -> "Not posted", "available" -> "Available", "needs_license" -> "Only under a license",
+    "prohibited" -> "Prohibited", "unavailable" -> "Not possible", "clear" -> "Clear")
   /** good | warn | bad | neutral: the colour of a status badge. */
   def tone(status: String): String = status match
-    case "posted" | "settled" | "paid" | "accepted" | "approved" | "approve" | "low" | "invoiced" => "good"
+    case "posted" | "settled" | "paid" | "accepted" | "approved" | "approve" | "low" | "invoiced" | "in_bank" | "available" | "clear" | "captured" => "good"
+    case "compliance_review" | "partially_paid" | "pending" | "processed" | "needs_license" | "expired" => "warn"
+    case "prohibited" | "failed" | "refunded" => "bad"
     case "awaiting_approval" | "suggested" | "draft" | "needs_review" | "partly_failed" | "on_hold" | "approved_with_conditions" | "approve_with_conditions"
        | "pending_credit" | "prepay_requested" | "prepay" | "medium" => "warn"
     case "rejected" | "held" | "hold" | "high" | "critical" => "bad"
@@ -497,3 +503,116 @@ object Detection:
     "cash.posted_after_approval" -> "Posted after approval", "cash.confirmed" -> "Confirmed by a person", "settings.changed" -> "Auto mode changed",
     "channel.secret_rotated" -> "Webhook secret rotated", "detect.run" -> "Detection run", "detect.failed" -> "Detection run failed",
     "seed.reset" -> "Demo data reset", "cash.resume_failed" -> "Posting after approval failed")
+
+// Private receivables marketplace. Currency and balances always come from the invoice.
+final case class MarketOffer(id: String, funder: String, amount: Long, validThrough: String, repayment: String, expired: Boolean) derives ReadWriter
+final case class MarketAsset(ref: String, party: String, currency: String, balance: Long, due: String) derives ReadWriter
+final case class MarketListing(id: String, kind: String, asset: MarketAsset, status: String, selected: String, offers: List[MarketOffer]) derives ReadWriter
+final case class PublishListing(kind: String, ref: String, balance: Long) derives ReadWriter
+final case class InviteFunder(funder: String) derives ReadWriter
+final case class MarketResult(id: String) derives ReadWriter
+final case class QuoteWindow(kind: String, currency: String, balance: Long, due: String, today: String) derives ReadWriter
+final case class QuoteTerms(amount: Long, validThrough: String, repayment: String) derives ReadWriter
+final case class ServiceProfile(provider: String, category: String, contact: String, pricing: String) derives ReadWriter
+final case class ServiceEntry(id: String, profile: ServiceProfile, shortlisted: Boolean) derives ReadWriter
+
+// Receivables follow-up and invoice-scoped AP replies
+final case class APContact(customer: String, contact: String, email: String, phone: String, whatsappOk: Boolean) derives ReadWriter
+final case class ReminderRequest(invoice: String, channel: String, balance: Long, level: Int = 0) derives ReadWriter
+final case class ReminderAction(id: String, key: String, message: String, email: String) derives ReadWriter
+final case class ReminderLink(id: String, key: String, base: String) derives ReadWriter
+final case class PaymentReply(status: String, promised: String, note: String) derives ReadWriter
+final case class ReplyWindow(firm: String, invoice: String, balance: Long, currency: String, due: String, today: String) derives ReadWriter
+final case class FollowUp(invoice: String, customerName: String, contact: APContact, currency: String, balance: Long, due: String,
+  late: Int, status: String, promised: String, lastContact: String, credit: String, overduePromises: Int, disputes: Int, plan: ReminderPlan) derives ReadWriter
+final case class PaymentPeriod(start: String, end: String, paid: Int, onTime: Int) derives ReadWriter
+final case class CollectionsBoard(firm: String, currency: String, emailReady: Boolean, rows: List[FollowUp], total: Int, overdue: Int,
+  missed: Int, disputes: Int, paid90: Int, late90: Int, contacted90: Int, replies90: Int, periods: List[PaymentPeriod]) derives ReadWriter
+final case class ContactEvent(id: String, actor: String, channel: String, created: String, state: String, response: String,
+  responded: String, promised: String, note: String, active: Boolean, level: Int) derives ReadWriter
+
+final case class ReminderPlan(count: Int, level: Int, channel: String, pause: String, review: Boolean,
+  reason: String, partial: Boolean, broken: Int) derives ReadWriter
+final case class ReviewReminder(invoice: String, balance: Long, count: Int, reason: String) derives ReadWriter
+final case class VoiceProfile(configured: Boolean, enrolled: Boolean) derives ReadWriter
+final case class VoiceSample(consent: Boolean, pcm: String) derives ReadWriter
+final case class VoicePreview(language: String, level: Int, invoice: String) derives ReadWriter
+final case class VoiceAudio(wav: String, script: String) derives ReadWriter
+
+// ---------- routes: which ways money can legally move ----------
+/** Ask: payer country -> payee country, currency and amount, and who the counterparty and its bank are. */
+final case class RouteQuery(fromCountry: String, toCountry: String, currency: String, amountCents: Long, direction: String = "pay",
+                            counterpartyName: Option[String] = None, counterpartyBankId: Option[String] = None,
+                            counterpartyRegion: Option[String] = None, purpose: Option[String] = None,
+                            licenseRef: Option[String] = None) derives ReadWriter
+final case class RegimeView(regime: String, name: String, appliesBecause: String, status: String, finding: String, source: String) derives ReadWriter
+final case class ScreeningView(field: String, value: String, listedAs: String, regimes: List[String], applies: Boolean) derives ReadWriter
+/** One rail. status: available | needs_review | needs_license | prohibited | unavailable */
+final case class RouteView(rail: String, name: String, kind: String, status: String, settlement: String, cost: String,
+                           reasons: List[String], processors: List[String]) derives ReadWriter
+final case class RouteAnswer(verdict: String, summary: String, fromCountry: String, toCountry: String, currency: String, amountCents: Long,
+                             regimes: List[RegimeView], screening: List[ScreeningView], routes: List[RouteView], recommended: Option[String],
+                             requirements: List[String], notes: List[String], rulesAsOf: String, disclaimer: String) derives ReadWriter
+
+// ---------- payment requests (collect) and settlement ----------
+final case class PayInstruction(label: String, value: String) derives ReadWriter
+/** One way to pay: UPI | VA | BANK_TRANSFER | SEPA | SWIFT | SRVA | CIPS | CARD | LOCAL_COLLECTION */
+final case class PayModeView(mode: String, title: String, rails: List[String], status: String, settlement: String,
+                             instructions: List[PayInstruction], link: Option[String], qrSvg: Option[String], processor: Option[String],
+                             notes: List[String]) derives ReadWriter
+/** status: compliance_review | open | partially_paid | paid | expired | cancelled | refunded
+  * settlementStatus: none | pending (at the processor) | settled (processor paid out) | in_bank (seen on our bank statement) */
+final case class PaymentRequestRow(requestId: String, invoiceId: String, customerId: String, customerName: String, currency: String,
+                                   amountCents: Long, paidCents: Long, status: String, settlementStatus: String, verdict: String,
+                                   modes: List[String], createdAt: String, createdBy: String, expiresAt: String, payPath: String) derives ReadWriter
+final case class ProcessorPaymentRow(processor: String, paymentId: String, requestId: Option[String], invoiceId: Option[String], method: Option[String],
+                                     currency: String, amountCents: Long, feeCents: Long, taxCents: Long, status: String,
+                                     settlementId: Option[String], postingStatus: String, utr: Option[String], at: String, error: Option[String]) derives ReadWriter
+/** A processor payout to our bank. status: processed (the processor says so) | in_bank (our statement shows it) */
+final case class SettlementRow(processor: String, settlementId: String, currency: String, netCents: Long, feeCents: Long, taxCents: Long,
+                               utr: Option[String], status: String, payments: Int, unallocated: Boolean, source: String, at: String,
+                               bankRef: Option[String]) derives ReadWriter
+final case class PaymentRequestDetail(row: PaymentRequestRow, reference: String, summary: String, modes: List[PayModeView],
+                                      withheld: List[PayInstruction], route: Option[RouteAnswer], payments: List[ProcessorPaymentRow],
+                                      settlements: List[SettlementRow], timeline: List[AuditRow]) derives ReadWriter
+final case class ProcessorView(id: String, name: String, connected: Boolean, channelId: Option[String], webhookPath: Option[String],
+                               merchantCountries: List[String], methods: List[String], settlement: String) derives ReadWriter
+final case class CollectOverview(requests: List[PaymentRequestRow], statuses: List[StatusCount], settlements: List[SettlementRow],
+                                 payments: List[ProcessorPaymentRow], processors: List[ProcessorView]) derives ReadWriter
+final case class NewPaymentRequest(invoiceId: String, by: String, modes: List[String] = Nil, expiresInDays: Option[Int] = None,
+                                   purpose: Option[String] = None, licenseRef: Option[String] = None) derives ReadWriter
+final case class CreatedRequest(requestId: String, status: String, verdict: String, summary: String, payPath: String, modes: List[String]) derives ReadWriter
+final case class RequestAction(by: String, note: Option[String] = None) derives ReadWriter
+/** Compliance signs off a counterparty whose route needs review or a license. subject: vendor:<id> */
+final case class RouteClearance(subject: String, by: String, note: String, days: Int = 90) derives ReadWriter
+/** Demo only: what a processor would send. kind: captured | failed | refunded | settled | bank_credit */
+final case class SimulateProcessor(processor: String, kind: String) derives ReadWriter
+/** A payment that came in some other way (cheque, cash, a transfer we already see, netting): settle the invoice with it. */
+final case class ManualSettlement(invoiceId: String, amountCents: Long, method: String, reference: String, by: String) derives ReadWriter
+/** The public page a customer opens: no internal detail beyond what they need to pay. */
+final case class PublicPayPage(payee: String, invoiceId: String, requestId: String, reference: String, currency: String, amountCents: Long,
+                               dueCents: Long, status: String, expiresAt: String, modes: List[PayModeView]) derives ReadWriter
+
+object CollectRules:
+  val modes = List("UPI", "VA", "BANK_TRANSFER", "SEPA", "SWIFT", "SRVA", "CIPS", "CARD", "LOCAL_COLLECTION")
+  val manualMethods = List("cheque", "cash", "bank_transfer", "demand_draft", "netting", "other")
+  val routeStatusLabels: Map[String, String] = Map("available" -> "Available", "needs_review" -> "Needs compliance review",
+    "needs_license" -> "Only under a license", "prohibited" -> "Prohibited", "unavailable" -> "Not possible", "clear" -> "Clear")
+  def checkNew(r: NewPaymentRequest): List[String] =
+    List(
+      Option.when(r.invoiceId.trim.isEmpty)("Pick an invoice."),
+      Option.when(r.by.trim.length < 2)("Say who is sending the request."),
+      r.expiresInDays.filter(d => d < 1 || d > 90).map(_ => "A request can stay open 1 to 90 days."),
+      Option.when(r.modes.exists(m => !modes.contains(m)))(s"Modes are ${modes.mkString(", ")}.")).flatten
+  def checkManual(m: ManualSettlement): List[String] =
+    List(
+      Option.when(m.amountCents <= 0)("The amount must be more than zero."),
+      Option.when(!manualMethods.contains(m.method))(s"Method is one of ${manualMethods.mkString(", ")}."),
+      Option.when(m.reference.trim.length < 3)("Give the cheque number, receipt number or bank reference."),
+      Option.when(m.by.trim.length < 2)("Say who is recording it.")).flatten
+  def checkRoute(q: RouteQuery): List[String] =
+    List(
+      Option.when(!q.fromCountry.trim.matches("[A-Za-z]{2}"))("From: a two-letter country code (US, IN, RU ...)."),
+      Option.when(!q.toCountry.trim.matches("[A-Za-z]{2}"))("To: a two-letter country code."),
+      Option.when(!q.currency.trim.matches("[A-Za-z]{3}"))("Currency: a three-letter code (USD, INR, EUR ...)."),
+      Option.when(q.amountCents <= 0)("The amount must be more than zero.")).flatten

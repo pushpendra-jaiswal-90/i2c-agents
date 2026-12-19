@@ -375,6 +375,7 @@ table{width:100%;border-collapse:collapse;margin-top:14px} th,td{border:1px soli
       println(s"already seeded: $existing tenant(s) in the database; nothing changed. `seed reset` wipes all data and seeds again.")
       return
     Schema.migrate()
+    PaymentRequests.migrate()
     if reset then Audit.log(null, "system:seed", "seed.reset", "all tenants", ujson.Obj("note" -> "every tenant's data wiped and the demo tenants seeded again; the audit trail is kept"))
     val data = Path.of(Config.dataDir)
     for t <- List("acme-us", "acme-in") do
@@ -409,7 +410,8 @@ table{width:100%;border-collapse:collapse;margin-top:14px} th,td{border:1px soli
       db.setAutoCommit(false)
       Db.exec(db, "TRUNCATE synth_labels, risk_scores, orders, run_trace, approvals, cases, events, tds_payable, payment_lines, payments, payment_runs, bills, vendors, " +
         "document_templates, bank_charges, tds_receivable, deductions, applications, postings, invoice_lines, invoices, payer_ids, customers, tenant_bank_accounts, tenants, " +
-        "tenant_settings, intake_channels, intake_messages, detected_payments, payment_keys CASCADE") // never audit_log
+        "tenant_settings, intake_channels, intake_messages, detected_payments, payment_keys, " +
+        "payment_requests, processor_payments, processor_settlements, route_clearances CASCADE") // never audit_log
       Db.exec(db, "INSERT INTO tenants(tenant_id, name, country, base_currency, address_line1, city, pin, state_code, invoice_terms) VALUES (?,?,?,?,?,?,?,?,?)",
         "acme-us", "Acme Foods Inc", "US", "USD", "200 Market St", "Chicago", "60601", None, "Net 30. Remit by ACH to the account below.")
       Db.exec(db, "INSERT INTO tenants(tenant_id, name, country, base_currency, gstin, pan, address_line1, city, pin, state_code, upi_vpa, brand_color, invoice_terms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -455,3 +457,4 @@ table{width:100%;border-collapse:collapse;margin-top:14px} th,td{border:1px soli
     println(s"acme-us: ${usCustomers.size} customers, ${usInv.size + usDocs.size} invoices, ${usPays.size} payments (${usPays.count(_.edi.isDefined)} with remittances)")
     println(s"acme-in: ${inCustomers.size} customers, ${inInv.size} invoices, ${inGold.size} receipts in ${inFiles.size} bank files " +
       s"(${inFiles.keys.toList.sorted.mkString(", ")}); ${vendors.size} vendors, ${bills.size} bills")
+    PaymentRequests.connectDemoProcessors()

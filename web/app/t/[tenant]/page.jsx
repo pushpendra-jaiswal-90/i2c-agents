@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { ActionLog, Amounts, ErrorNote, Kpi, Loading, useAction, useLoad } from "@/components/ui";
 
 export default function Overview() {
   const { tenant } = useParams();
   const s = useLoad(() => I2C.summary(tenant), [tenant]);
+  const { can } = useWorkspace();
   const act = useAction();
   if (s.error) return <div className="page"><ErrorNote error={s.error} /></div>;
   if (!s.data) return <div className="page"><Loading /></div>;
@@ -25,7 +27,8 @@ export default function Overview() {
           </p>
         </div>
         <div className="actions">
-          <button disabled={!!act.busy} onClick={() => act.run("cash", () => I2C.runCashApplication(tenant), s.reload)}>
+          <Link className="button secondary-link" href={`/t/${tenant}/collections`}>Follow up with AP</Link>
+          <button disabled={!can("operator") || !!act.busy} onClick={() => act.run("cash", () => I2C.runCashApplication(tenant), s.reload)}>
             {act.busy === "cash" ? "Running cash application…" : "Run cash application"}
           </button>
         </div>

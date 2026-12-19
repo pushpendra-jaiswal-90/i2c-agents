@@ -18,7 +18,7 @@ import upickle.default.{ReadWriter, read, write}
   * approval gates. The one exception is onboarding (see [[Onboard]]): setting up a new company's master data and opening
   * balances is written directly, after the same row checks the browser runs, and never changes an existing balance.
   *
-  * No authentication yet: run it on localhost or behind your own SSO proxy. */
+  * Workspace keys identify operators. Admin and signed intake use separate credentials. */
 object Api:
   final case class HttpError(status: Int, code: String, message: String) extends Exception(message)
 
@@ -212,35 +212,70 @@ object Api:
   def route(method: String, path: List[String], body: => String, q: Map[String, String] = Map.empty, adminToken: Option[String] = None,
             raw: => Array[Byte] = Array.emptyByteArray, header: String => Option[String] = _ => None, remote: Option[String] = None): (Int, String) =
     def ok[T: ReadWriter](v: T) = (200, write(v))
+    lazy val user = Access.directory.authenticate(header("Authorization"))
     path match
       case List("api", "health") => (200, """{"ok":true}""")
+      case List("api", "reply") if method == "GET" => ok(Collections.window(header("Authorization")))
+      case List("api", "reply") if method == "POST" => ok(Collections.reply(header("Authorization"),read[PaymentReply](body)))
+      case List("api", "quote") if method == "GET" => ok(Market.invitation(header("Authorization")))
+      case List("api", "quote") if method == "POST" => ok(Market.submit(header("Authorization"), read[QuoteTerms](body)))
       // webhooks from UPI providers and banks: signed per channel, no console token
       case List("api", "intake", t, channel) if method == "POST" =>
         tenant(t)
         val (status, r) = IntakeApi.webhook(t, channel, raw, header, remote)
         (status, write(r))
+      // payment processor webhooks (Razorpay, Stripe, Cashfree, PayU, Adyen, PayPal): signed per processor
+      case List("api", "collect", t, processor) if method == "POST" =>
+        tenant(t)
+        val (status, r) = CollectApi.webhook(t, processor, raw, header, remote)
+        (status, write(r))
+      // the customer's pay page: the token in the link is the only key
+      case List("api", "pay", t, token) if method == "GET" => tenant(t); ok(CollectApi.pay(t, token))
       case List("api", "admin", "audit") => AdminApi.authorize(adminToken); ok(IntakeApi.audit(None, q))
       case "api" :: "admin" :: rest => AdminApi.authorize(adminToken); AdminApi.route(method, rest, body, q)
-      case List("api", "tenants") if method == "GET" => ok(tenants())
-      case List("api", "tenants") if method == "POST" => ok(Onboard.createTenant(read[NewTenant](body)))
+      case List("api", "tenants") if method == "GET" => ok(tenants().filter(t => user.includes(t.id)))
+      case List("api", "me") if method == "GET" =>
+        (200, ujson.Obj("name" -> user.name, "role" -> user.role, "canCreate" -> (user.companies("*") && Set("individual","manager")(user.role)), "demo" -> sys.env.get("I2C_DEMO").contains("true")).render())
+      case List("api", "tenants") if method == "POST" => user.createCompany(); ok(Onboard.createTenant(read[NewTenant](body)))
       case "api" :: "t" :: t :: rest =>
+        user.requireCompany(t)
+        user.check(method, rest)
         tenant(t)
         (method, rest) match
+          case ("POST", List("collections","review")) => ok(Collections.review(t,user.name,read[ReviewReminder](body)))
+          case ("GET", List("voice")) => ok(Voice.status(t,header("Authorization").get))
+          case ("POST", List("voice","enroll")) => ok(Voice.enroll(t,user.name,header("Authorization").get,read[VoiceSample](body)))
+          case ("POST", List("voice","delete")) => ok(Voice.remove(t,user.name,header("Authorization").get))
+          case ("POST", List("voice","preview")) => ok(Voice.preview(t,user.name,header("Authorization").get,read[VoicePreview](body)))
+          case ("GET", List("collections")) => ok(Collections.board(t,q))
+          case ("GET", List("collections","trail")) => ok(Collections.trail(t,q.getOrElse("invoice","")))
+          case ("POST", List("collections","contact")) => ok(Collections.contact(t,user.name,read[APContact](body)))
+          case ("POST", List("collections","prepare")) => ok(Collections.prepare(t,user.name,read[ReminderRequest](body)))
+          case ("POST", List("collections",op @ ("email" | "confirm" | "revoke"))) =>
+            ok(Collections.action(t,user.name,op,read[ReminderAction](body)))
+          case ("GET", List("market", "assets")) => ok(Market.assets(t, q.getOrElse("kind","ar"), q.getOrElse("q","")))
+          case ("GET", List("market", "services")) => ok(Market.services(t))
+          case ("POST", List("market", "services")) => ok(Market.addService(t, user.name, read[ServiceProfile](body)))
+          case ("POST", List("market", "services", id, op)) => ok(Market.updateService(t, user.name, id, op))
+          case ("GET", List("market")) => ok(Market.listings(t))
+          case ("POST", List("market")) => ok(Market.publish(t, user.name, read[PublishListing](body)))
+          case ("POST", List("market", id, "invite")) => ok(Market.invite(t, user.name, id, read[InviteFunder](body)))
+          case ("POST", List("market", id, "withdraw")) => ok(Market.withdraw(t, user.name, id))
+          case ("POST", List("market", id, "select", offer)) => ok(Market.select(t, user.name, id, offer))
           case ("GET", List("summary")) => ok(summary(t))
           case ("GET", List("cases")) => ok(cases(t))
           case ("GET", List("cases", id)) => ok(caseDetail(t, id))
-          case ("POST", List("cases", id, "approve")) => ok(approveCase(t, id, read[ApproveRequest](body)))
+          case ("POST", List("cases", id, "approve")) => ok(approveCase(t, id, ApproveRequest(user.name)))
           case ("POST", List("cases", id, "confirm")) =>
-            val r = read[ApproveRequest](body)
+            val r = ApproveRequest(user.name)
             if !Rules.validApprover(r.approver) then throw HttpError(400, "name_required", "say who is confirming this match")
             caseDetail(t, id)
             ok(action(t)(CashApp.confirm(id, r.approver.trim)))
           // payment detection
           case ("GET", List("intake")) => ok(IntakeApi.overview(t))
-          case ("PUT", List("intake", "settings")) => ok(IntakeApi.changeSettings(t, read[AutoModeChange](body)))
+          case ("PUT", List("intake", "settings")) => ok(IntakeApi.changeSettings(t, read[AutoModeChange](body).copy(by = user.name)))
           case ("POST", List("intake", "channels", id, "secret")) =>
-            AdminApi.authorize(adminToken) // a webhook secret is shown once, to an admin
-            ok(IntakeApi.rotateSecret(t, id, read[SecretRequest](body).by))
+            ok(IntakeApi.rotateSecret(t, id, user.name))
           case ("GET", List("audit")) => ok(IntakeApi.audit(Some(t), q))
           case ("POST", List("cash", "run")) => ok(action(t)(CashApp.run(t)))
           case ("POST", List("cash", "resume")) => ok(action(t)(CashApp.resume(t)))
@@ -254,7 +289,7 @@ object Api:
           case ("GET", List("runs")) => ok(runs(t))
           case ("POST", List("runs", "propose")) =>
             val r = read[ProposeRequest](body); ok(action(t)(Payables.propose(t, r.asOf, r.executionDate)))
-          case ("POST", List("runs", id, "approve")) => ok(approveRun(t, id, read[ApproveRequest](body)))
+          case ("POST", List("runs", id, "approve")) => ok(approveRun(t, id, ApproveRequest(user.name)))
           case ("POST", List("runs", "release")) => ok(action(t)(Payables.release(t, read[ReleaseRequest](body).executionDate)))
           case ("POST", List("runs", "simulate-bank")) => ok(simulateBank(t))
           case ("POST", List("runs", "match-debits")) => ok(action(t)(Payables.debits(t)))
@@ -263,14 +298,30 @@ object Api:
             ok(Html(Payables.adviceHtml(t, id)))
           case ("GET", List("templates", d)) => ok(template(t, d))
           case ("POST", List("templates", d, "preview")) => ok(preview(t, d, read[TemplateDraft](body).body))
-          case ("PUT", List("templates", d)) => ok(saveTemplate(t, d, read[TemplateSave](body)))
+          case ("PUT", List("templates", d)) => ok(saveTemplate(t, d, read[TemplateSave](body).copy(author = user.name)))
+          // payment requests, settlement, routes (who acted is always the signed-in person)
+          case ("GET", List("requests")) => ok(CollectApi.overview(t))
+          case ("POST", List("requests")) => ok(CollectApi.create(t, read[NewPaymentRequest](body).copy(by = user.name)))
+          case ("GET", List("requests", id)) => ok(CollectApi.detail(t, id))
+          case ("POST", List("requests", id, "clear")) =>
+            val a = read[RequestAction](body).copy(by = user.name); i2c.agents.PaymentRequests.clear(t, id, a); ok(CollectApi.detail(t, id))
+          case ("POST", List("requests", id, "cancel")) =>
+            val a = read[RequestAction](body).copy(by = user.name); i2c.agents.PaymentRequests.cancel(t, id, a); ok(CollectApi.detail(t, id))
+          case ("POST", List("requests", id, "simulate")) =>
+            ok(CollectApi.simulate(t, id, read[SimulateProcessor](body), sys.env.getOrElse("I2C_SELF_URL", s"http://localhost:${sys.env.getOrElse("PORT", "8090")}")))
+          case ("POST", List("settle")) => ok(CollectApi.settle(t, read[ManualSettlement](body).copy(by = user.name)))
+          case ("POST", List("routes")) => ok(CollectApi.routes(t, read[RouteQuery](body)))
+          case ("POST", List("routes", "clear")) =>
+            val a = read[RouteClearance](body).copy(by = user.name)
+            i2c.agents.PaymentRequests.clearRoute(t, a.subject, a.by, a.note, a.days)
+            ok(ActionResult(true, List(s"${a.subject} cleared by ${a.by.trim} for ${a.days} days"), None))
           // needs attention, customers, credit
           case ("GET", List("attention")) => ok(Insights.attention(t))
           case ("GET", List("customers")) => ok(Insights.customers(t, q))
           case ("GET", List("customers", id)) => ok(Insights.customer(t, id))
           case ("POST", List("check-order")) => ok(Insights.checkOrder(t, read[CheckOrderRequest](body)))
           case ("GET", List("orders")) => ok(Insights.orders(t, q))
-          case ("POST", List("orders", id, "override")) => ok(Insights.overrideOrder(t, id, read[OrderOverride](body)))
+          case ("POST", List("orders", id, "override")) => ok(Insights.overrideOrder(t, id, read[OrderOverride](body).copy(person = user.name)))
           case ("POST", List("risk", "score")) => ok(action(t)(i2c.agents.Risk.score(t, java.time.LocalDate.now())))
           case ("POST", List("risk", "orders")) => ok(action(t)(i2c.agents.Risk.decideOrders(t, java.time.LocalDate.now())))
           // onboarding
@@ -310,6 +361,7 @@ object Api:
       resp.getOutputStream.write(json.getBytes(UTF_8))
 
   def main(args: Array[String]): Unit =
+    val _ = Access.directory
     val port = sys.env.getOrElse("PORT", "8090").toInt
     val server = Server(port)
     val ctx = ServletContextHandler()
@@ -318,5 +370,6 @@ object Api:
     server.setHandler(ctx)
     server.start()
     IntakeApi.start()
+    i2c.agents.PaymentRequests.migrate()
     println(s"I2C API on :$port (data ${Config.dataDir}, gateway ${Config.gatewayUrl})")
     server.join()

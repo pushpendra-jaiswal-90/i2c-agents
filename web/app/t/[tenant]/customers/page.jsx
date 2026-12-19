@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { ActionLog, Amounts, Band, ErrorNote, Kpi, Loading, Money, useAction, useLoad } from "@/components/ui";
 
@@ -38,6 +39,7 @@ function Customers() {
   const page = useLoad(() => I2C.customers(tenant, { ...query, limit: pageSize }), [tenant, key]);
   const [search, setSearch] = useState(query.q);
   useEffect(() => setSearch(query.q), [query.q]);
+  const { can } = useWorkspace();
   const act = useAction();
   const set = (changes) => {
     const next = { ...query, offset: 0, ...changes };
@@ -58,7 +60,7 @@ function Customers() {
           </p>
         </div>
         <div className="actions">
-          <button disabled={!!act.busy} onClick={() => act.run("score", () => I2C.scoreCustomers(tenant), page.reload)}>
+          <button disabled={!can("operator","manager") || !!act.busy} onClick={() => act.run("score", () => I2C.scoreCustomers(tenant), page.reload)}>
             {act.busy === "score" ? "Scoring…" : "Score customers"}
           </button>
         </div>

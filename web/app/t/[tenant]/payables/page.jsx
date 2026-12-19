@@ -2,19 +2,20 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
-import { ActionLog, Badge, DocFrame, DownloadHtml, Drawer, ErrorNote, Loading, Money, useAction, useLoad, useName } from "@/components/ui";
+import { ActionLog, Badge, DocFrame, DownloadHtml, Drawer, ErrorNote, Loading, Money, useAction, useLoad } from "@/components/ui";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 export default function Payables() {
   const { tenant } = useParams();
+  const { role, demo, can, name: approver } = useWorkspace();
   const bills = useLoad(() => I2C.bills(tenant), [tenant]);
   const runs = useLoad(() => I2C.runs(tenant), [tenant]);
   const act = useAction();
   const [asOf, setAsOf] = useState("2026-12-18");
   const [execDate, setExecDate] = useState("2026-12-18");
-  const [approver, setApprover] = useName("i2c.approver");
   const [advice, setAdvice] = useState(null);
   const reload = () => Promise.all([bills.reload(), runs.reload()]);
   const approvedDrafts = (runs.data || []).filter((r) => r.status === "draft" && r.approvedBy).length;
@@ -26,8 +27,9 @@ export default function Payables() {
         <div>
           <h1>Payables</h1>
           <p className="muted">
-            Propose a run, have a named person approve it, then release it: the agent builds the bank file (ISO 20022 pain.001 or the bank’s
-            bulk upload) and the payment advices, and applies the bank’s status report when it comes back.
+            {role === "individual"
+              ? "Review and approve your own draft, then release it to create the bank file. No second person is needed."
+              : "An operator proposes the run, an approver signs off, and treasury releases the bank file."}
           </p>
         </div>
       </div>
@@ -43,7 +45,7 @@ export default function Payables() {
             <div className="row">
               <label>Due by <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} required /></label>
               <label>Pay on <input type="date" value={execDate} min={today() > execDate ? undefined : today()} onChange={(e) => setExecDate(e.target.value)} required /></label>
-              <button disabled={!!act.busy}>{act.busy === "propose" ? "Proposing…" : "Propose"}</button>
+              <button disabled={!can("operator") || !!act.busy}>{act.busy === "propose" ? "Proposing…" : "Propose"}</button>
             </div>
           </div>
         </form>
@@ -52,7 +54,7 @@ export default function Payables() {
           <div>
             <strong>Approve each run</strong>
             <p className="muted small">Every run needs a named approver, whatever the amount. Use the Approve button on a draft run below.</p>
-            <label>Approver <input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="Your name" /></label>
+            {can("approver") && <span>Approve as <strong>{approver}</strong></span>}
           </div>
         </div>
         <div className="step">
@@ -60,12 +62,12 @@ export default function Payables() {
           <div>
             <strong>Release</strong>
             <p className="muted small">{approvedDrafts} approved run(s) ready. Builds the payment file for the bank and the advices for vendors.</p>
-            <button disabled={!!act.busy || approvedDrafts === 0} onClick={() => act.run("release", () => I2C.releaseRuns(tenant, execDate), reload)}>
+            <button disabled={!can("treasury") || !!act.busy || approvedDrafts === 0} onClick={() => act.run("release", () => I2C.releaseRuns(tenant, execDate), reload)}>
               {act.busy === "release" ? "Releasing…" : "Release approved runs"}
             </button>
           </div>
         </div>
-        <div className="step">
+        {demo && can("treasury") && <div className="step">
           <div className="step-n">4</div>
           <div>
             <strong>Bank status</strong>
@@ -74,7 +76,7 @@ export default function Payables() {
               {act.busy === "bank" ? "Waiting for the bank…" : "Simulate bank response"}
             </button>
           </div>
-        </div>
+        </div>}
       </div>
 
       <h2>Payment runs</h2>
@@ -93,7 +95,7 @@ export default function Payables() {
             </div>
             <div className="run-total"><Money cents={r.totalCents} currency={r.currency} /></div>
             {r.status === "draft" && !r.approvedBy ? (
-              <button disabled={!!act.busy} title={approver ? `Approve as ${approver}` : "Type your name in step 2 first"}
+              <button disabled={!can("approver") || !!act.busy} title={`Approve as ${approver}`}
                 onClick={() => act.run("approve", () => I2C.approveRun(tenant, r.runId, approver), reload)}>
                 Approve
               </button>

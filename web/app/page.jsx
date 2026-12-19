@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { Amounts, ErrorNote, Loading, useLoad } from "@/components/ui";
 
 export default function Home() {
+  const member = useWorkspace();
   const tenants = useLoad(() => I2C.tenants().then((ts) => Promise.all(ts.map((t) => I2C.summary(t.id)))), []);
   return (
     <div className="page">
@@ -15,7 +17,7 @@ export default function Home() {
         </div>
         <div className="actions">
           <Link className="button secondary-link" href="/admin">Admin</Link>
-          <Link className="button" href="/onboard">Onboard a company</Link>
+          {member.canCreate && <Link className="button" href="/onboard">Onboard a company</Link>}
         </div>
       </div>
       <ErrorNote error={tenants.error} />

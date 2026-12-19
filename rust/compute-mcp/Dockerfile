@@ -4,6 +4,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY templates ./templates
 COPY profiles ./profiles
+COPY rules ./rules
+COPY processors ./processors
 RUN cargo test --release && cargo build --release
 
 FROM debian:trixie-slim

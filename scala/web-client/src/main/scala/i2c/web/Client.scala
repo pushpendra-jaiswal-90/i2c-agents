@@ -63,6 +63,22 @@ object Client:
   @JSExport def caseDetail(tenant: String, caseId: String): js.Promise[js.Any] = get[CaseDetail](s"${t(tenant)}/cases/${enc(caseId)}")
   @JSExport def invoices(tenant: String, query: js.UndefOr[js.Dictionary[js.Any]] = js.undefined): js.Promise[js.Any] =
     get[List[InvoiceRow]](s"${t(tenant)}/invoices${qs(query)}")
+  @JSExport def market(tenant: String) = get[List[MarketListing]](s"${t(tenant)}/market")
+  @JSExport def marketAssets(tenant: String, kind: String, query: String) =
+    get[List[MarketAsset]](s"${t(tenant)}/market/assets?kind=${enc(kind)}&q=${enc(query)}")
+  @JSExport def services(tenant: String) = get[List[ServiceEntry]](s"${t(tenant)}/market/services")
+  @JSExport def addService(tenant: String, provider: String, category: String, contact: String, pricing: String) =
+    post[ServiceProfile, MarketResult](s"${t(tenant)}/market/services", ServiceProfile(provider,category,contact,pricing))
+  @JSExport def updateService(tenant: String, id: String, op: String) =
+    post[Unit, MarketResult](s"${t(tenant)}/market/services/${enc(id)}/${enc(op)}", ())
+  @JSExport def publishListing(tenant: String, kind: String, invoice: String, balance: Double) =
+    post[PublishListing, MarketResult](s"${t(tenant)}/market", PublishListing(kind, invoice, balance.toLong))
+  @JSExport def inviteFunder(tenant: String, id: String, name: String) =
+    post[InviteFunder, MarketResult](s"${t(tenant)}/market/${enc(id)}/invite", InviteFunder(name))
+  @JSExport def withdrawListing(tenant: String, id: String) =
+    post[Unit, MarketResult](s"${t(tenant)}/market/${enc(id)}/withdraw", ())
+  @JSExport def selectOffer(tenant: String, id: String, offer: String) =
+    post[Unit, MarketResult](s"${t(tenant)}/market/${enc(id)}/select/${enc(offer)}", ())
   @JSExport def invoiceHtml(tenant: String, id: String): js.Promise[js.Any] = get[Html](s"${t(tenant)}/invoices/${enc(id)}/html")
   @JSExport def bankFiles(tenant: String): js.Promise[js.Any] = get[List[BankFile]](s"${t(tenant)}/bank-files")
   @JSExport def bills(tenant: String): js.Promise[js.Any] = get[List[BillRow]](s"${t(tenant)}/bills")
@@ -97,6 +113,51 @@ object Client:
   @JSExport def scoreCustomers(tenant: String): js.Promise[js.Any] = post[Unit, ActionResult](s"${t(tenant)}/risk/score", ())
   @JSExport def decideOrders(tenant: String): js.Promise[js.Any] = post[Unit, ActionResult](s"${t(tenant)}/risk/orders", ())
   @JSExport def overrideStatuses(): js.Array[String] = Risk.overrideTo.toJSArray
+
+  // ---------- payment requests, settlement, routes ----------
+  @JSExport def requests(tenant: String): js.Promise[js.Any] = get[CollectOverview](s"${t(tenant)}/requests")
+  @JSExport def request(tenant: String, id: String): js.Promise[js.Any] = get[PaymentRequestDetail](s"${t(tenant)}/requests/${enc(id)}")
+  private def strList(d: js.Dynamic, k: String): List[String] =
+    val v = d.selectDynamic(k); if js.isUndefined(v) || v == null then Nil else v.asInstanceOf[js.Array[String]].toList
+  private def optInt(d: js.Dynamic, k: String): Option[Int] = Some(str(d, k)).filter(_.nonEmpty).flatMap(_.toIntOption)
+  private def newRequest(d: js.Dynamic) = NewPaymentRequest(str(d, "invoiceId"), str(d, "by"), strList(d, "modes"), optInt(d, "expiresInDays"),
+    optStr(d, "purpose"), optStr(d, "licenseRef"))
+  /** form: { invoiceId, by, modes: [..], expiresInDays, purpose, licenseRef } */
+  @JSExport def checkRequest(form: js.Dynamic): js.Array[String] = CollectRules.checkNew(newRequest(form)).toJSArray
+  @JSExport def createRequest(tenant: String, form: js.Dynamic): js.Promise[js.Any] =
+    val r = newRequest(form); val e = CollectRules.checkNew(r)
+    checked(e.isEmpty, "invalid", e.mkString(" "))(post[NewPaymentRequest, CreatedRequest](s"${t(tenant)}/requests", r))
+  @JSExport def clearRequest(tenant: String, id: String, by: String, note: String): js.Promise[js.Any] =
+    checked(Rules.validApprover(by), "person_required", "Type your name.")(
+      checked(note.trim.length >= 5, "note_required", "Say what was checked.")(post[RequestAction, PaymentRequestDetail](s"${t(tenant)}/requests/${enc(id)}/clear", RequestAction(by.trim, Some(note.trim)))))
+  @JSExport def cancelRequest(tenant: String, id: String, by: String): js.Promise[js.Any] =
+    checked(Rules.validApprover(by), "person_required", "Type your name.")(post[RequestAction, PaymentRequestDetail](s"${t(tenant)}/requests/${enc(id)}/cancel", RequestAction(by.trim)))
+  @JSExport def simulateProcessor(tenant: String, id: String, processor: String, kind: String): js.Promise[js.Any] =
+    post[SimulateProcessor, ActionResult](s"${t(tenant)}/requests/${enc(id)}/simulate", SimulateProcessor(processor, kind))
+  /** form: { invoiceId, amount (typed, e.g. 59,000.00), method, reference, by } */
+  @JSExport def settleInvoice(tenant: String, form: js.Dynamic): js.Promise[js.Any] =
+    Import.money(str(form, "amount")).filter(_ > 0) match
+      case Some(c) =>
+        val m = ManualSettlement(str(form, "invoiceId"), c, str(form, "method"), str(form, "reference"), str(form, "by")); val e = CollectRules.checkManual(m)
+        checked(e.isEmpty, "invalid", e.mkString(" "))(post[ManualSettlement, ActionResult](s"${t(tenant)}/settle", m))
+      case None => checked(false, "bad_amount", "Type the amount received, e.g. 59,000.00.")(js.Promise.resolve[js.Any](()))
+  /** form: { fromCountry, toCountry, currency, amount (typed), direction, counterpartyName, counterpartyBankId, counterpartyRegion, purpose, licenseRef } */
+  @JSExport def routes(tenant: String, form: js.Dynamic): js.Promise[js.Any] =
+    Import.money(str(form, "amount")).filter(_ > 0) match
+      case Some(c) =>
+        val q = RouteQuery(str(form, "fromCountry").toUpperCase, str(form, "toCountry").toUpperCase, str(form, "currency").toUpperCase, c,
+          Some(str(form, "direction")).filter(_.nonEmpty).getOrElse("pay"), optStr(form, "counterpartyName"), optStr(form, "counterpartyBankId"),
+          optStr(form, "counterpartyRegion"), optStr(form, "purpose"), optStr(form, "licenseRef"))
+        val e = CollectRules.checkRoute(q)
+        checked(e.isEmpty, "invalid", e.mkString(" "))(post[RouteQuery, RouteAnswer](s"${t(tenant)}/routes", q))
+      case None => checked(false, "bad_amount", "Type the amount, e.g. 5,000.00.")(js.Promise.resolve[js.Any](()))
+  @JSExport def clearVendorRoute(tenant: String, vendorId: String, by: String, note: String): js.Promise[js.Any] =
+    checked(Rules.validApprover(by), "person_required", "Type your name.")(
+      post[RouteClearance, ActionResult](s"${t(tenant)}/routes/clear", RouteClearance(s"vendor:$vendorId", by.trim, note.trim)))
+  /** The customer's pay page (public; the token is the key). */
+  @JSExport def payPage(tenant: String, token: String): js.Promise[js.Any] = get[PublicPayPage](s"/pay/${enc(tenant)}/${enc(token)}")
+  @JSExport def payModes(): js.Array[String] = CollectRules.modes.toJSArray
+  @JSExport def settleMethods(): js.Array[String] = CollectRules.manualMethods.toJSArray
 
   // ---------- onboarding ----------
   private def str(d: js.Dynamic, k: String): String =
@@ -221,3 +282,23 @@ object Client:
   @JSExport def docTypes(): js.Array[String] = Rules.docTypes.toJSArray
   @JSExport def isValidFileName(name: String): Boolean = Rules.validFileName(name)
   @JSExport def guessFormat(name: String): String = Formats.guess(name)
+
+  @JSExport def collections(tenant: String, query: js.Dictionary[js.Any]) =
+    get[CollectionsBoard](s"${t(tenant)}/collections${qs(js.defined(query))}")
+  @JSExport def trail(tenant: String, invoice: String) =
+    get[List[ContactEvent]](s"${t(tenant)}/collections/trail?invoice=${enc(invoice)}")
+  @JSExport def saveContact(tenant: String, id: String, name: String, email: String, phone: String, consent: Boolean) =
+    post[APContact,Boolean](s"${t(tenant)}/collections/contact",APContact(id,name,email,phone,consent))
+  @JSExport def prepareReminder(tenant: String, invoice: String, channel: String, balance: Double, level: Int) =
+    post[ReminderRequest,ReminderLink](s"${t(tenant)}/collections/prepare",ReminderRequest(invoice,channel,balance.toLong,level))
+  @JSExport def reminderAction(tenant: String, op: String, id: String, key: String, message: String, email: String) =
+    post[ReminderAction,Boolean](s"${t(tenant)}/collections/${enc(op)}",ReminderAction(id,key,message,email))
+
+  @JSExport def reviewReminder(tenant: String, invoice: String, balance: Double, count: Int, reason: String) =
+    post[ReviewReminder,Boolean](s"${t(tenant)}/collections/review",ReviewReminder(invoice,balance.toLong,count,reason))
+  @JSExport def voiceStatus(tenant: String) = get[VoiceProfile](s"${t(tenant)}/voice")
+  @JSExport def enrollVoice(tenant: String, consent: Boolean, pcm: String) =
+    post[VoiceSample,Boolean](s"${t(tenant)}/voice/enroll",VoiceSample(consent,pcm))
+  @JSExport def deleteVoice(tenant: String) = post[Unit,Boolean](s"${t(tenant)}/voice/delete",())
+  @JSExport def previewVoice(tenant: String, language: String, level: Int, invoice: String) =
+    post[VoicePreview,VoiceAudio](s"${t(tenant)}/voice/preview",VoicePreview(language,level,invoice))

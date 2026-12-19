@@ -20,19 +20,6 @@ export function useLoad(load, deps) {
   return { ...state, reload };
 }
 
-/** Remembered between visits so approvers don't retype their name. */
-export function useName(key) {
-  const [name, setName] = useState("");
-  useEffect(() => {
-    setName(window.localStorage.getItem(key) || "");
-  }, [key]);
-  const update = (v) => {
-    setName(v);
-    window.localStorage.setItem(key, v);
-  };
-  return [name, update];
-}
-
 export function Money({ cents, currency, short }) {
   if (cents === null || cents === undefined) return <span className="muted">-</span>;
   return <span className="num">{short ? I2C.shortMoney(cents, currency) : I2C.formatMoney(cents, currency)}</span>;

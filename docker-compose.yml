@@ -1,19 +1,14 @@
-# I2C prototype: AR cash application + invoicing, AP payment runs, for two tenants (acme-us, acme-in).
-#   docker compose up -d --build                 Postgres, seed data, 4 Rust + 2 Scala MCP servers, the gateway,
-#                                                the Scala API and the Next.js console on http://localhost:3000
-#   docker compose run --rm agent cash run --tenant acme-in
-#   docker compose run --rm agent evaluate
-#   docker compose run --rm cli admin health      the i2c command line (or `cargo install --path rust/i2c-cli`)
-# Payment detection: webhooks POST to http://localhost:3000/api/intake/<tenant>/<channel> (signed per channel); files
-# dropped into ./data/inbox/<tenant>/ are picked up within seconds. Try: docker compose run --rm agent intake simulate --tenant acme-in --channel razorpay
-# Admin console: http://localhost:3000/admin, token from I2C_ADMIN_TOKEN (default local-admin; change it outside your laptop).
-# Everything the agents write (invoices, payment files, advices, bank responses) lands in ./data on your machine.
+# One Compose project per workspace. See README for individual and enterprise credentials.
+# Add --profile demo to seed the example companies and I2C_DEMO=true for bank simulation.
+# Internal agent commands are for trusted deployment operators only.
+# Payment requests: processor webhooks POST to http://localhost:3000/api/collect/<tenant>/<processor>; customers pay at /pay/<tenant>/<token>.
+# Routes: rails and sanctions rules in rust/compute-mcp/rules/corridors.json; override in ./config/corridors/ (no rebuild).
 name: i2c
 
 x-db-env: &db
   DATABASE_URL: jdbc:postgresql://postgres:5432/i2c
   DB_USER: i2c
-  DB_PASSWORD: i2c
+  DB_PASSWORD: "${I2C_DB_PASSWORD:-i2c}"
 
 x-agent: &agent
   build: ./scala
@@ -26,15 +21,14 @@ x-agent: &agent
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # optional: Claude writes the case explanations
     BANK_SIM_REJECT: ${BANK_SIM_REJECT:-FastMove}
     I2C_API_URL: http://api:8090                 # `intake simulate` sends signed test webhooks here
-  volumes: [./data:/data]
+  volumes: ["${I2C_DATA_DIR:-./data/${COMPOSE_PROJECT_NAME}}:/data"]
 
 services:
   postgres:
     image: postgres:16-alpine
-    environment: { POSTGRES_USER: i2c, POSTGRES_PASSWORD: i2c, POSTGRES_DB: i2c }
+    environment: { POSTGRES_USER: i2c, POSTGRES_PASSWORD: "${I2C_DB_PASSWORD:-i2c}", POSTGRES_DB: i2c }
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    ports: ["5433:5432"]           # 5433 on your machine, so it never clashes with a local Postgres
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "i2c", "-d", "i2c"]
       interval: 2s
@@ -43,6 +37,7 @@ services:
   # One-shot: the synthetic ledgers, bank files in every supported format, vendors and bills, and the gold sets.
   seed:
     <<: *agent
+    profiles: [demo]
     command: ["seed"]
     depends_on: { postgres: { condition: service_healthy } }
 
@@ -51,18 +46,18 @@ services:
     build: ./rust/compute-mcp
     image: i2c/compute-mcp
     environment: { SERVER: bank-remittance, INBOX_DIR: /data/inbox, PROFILES_DIR: /config/bank-profiles, EVENT_PROFILES_DIR: /config/event-profiles, ALLOWED_HOSTS: "bank-remittance,localhost" }
-    volumes: ["./data:/data:ro", "./config/bank-profiles:/config/bank-profiles:ro", "./config/event-profiles:/config/event-profiles:ro"]
+    volumes: ["${I2C_DATA_DIR:-./data/${COMPOSE_PROJECT_NAME}}:/data:ro", "./config/bank-profiles:/config/bank-profiles:ro", "./config/event-profiles:/config/event-profiles:ro"]
 
   scoring:                         # the matcher: references, TDS, bank charges, transpositions, subset sums
     build: ./rust/compute-mcp
     image: i2c/compute-mcp
     environment: { SERVER: scoring, ALLOWED_HOSTS: "scoring,localhost" }
 
-  payments:                        # builds pain.001.001.09 and bank bulk-upload files, parses pain.002
+  payments:                        # builds pain.001.001.09 and bank bulk-upload files, parses pain.002; routes and sanctions checks; payment requests; processor events
     build: ./rust/compute-mcp
     image: i2c/compute-mcp
-    environment: { SERVER: payments, OUTBOX_DIR: /data/outbox, ALLOWED_HOSTS: "payments,localhost" }
-    volumes: ["./data:/data"]
+    environment: { SERVER: payments, OUTBOX_DIR: /data/outbox, CORRIDORS_DIR: /config/corridors, PROCESSOR_PROFILES_DIR: /config/processor-profiles, ALLOWED_HOSTS: "payments,localhost" }
+    volumes: ["${I2C_DATA_DIR:-./data/${COMPOSE_PROJECT_NAME}}:/data", "./config/corridors:/config/corridors:ro", "./config/processor-profiles:/config/processor-profiles:ro"]
 
   documents:                       # GST, e-invoice JSON, per-tenant invoice and payment-advice templates
     build: ./rust/compute-mcp
@@ -92,7 +87,6 @@ services:
       <<: *db
     volumes:
       - ./scala/gateway/policy.json:/config/policy.json:ro
-    ports: ["8080:8080"]
     depends_on: [bank-remittance, scoring, payments, documents, erp-ar, erp-ap]
 
   # HTTP API for the console: reads the ledgers, runs the agents (through the gateway) when a person clicks
@@ -106,10 +100,19 @@ services:
       DATA_DIR: /data
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       BANK_SIM_REJECT: ${BANK_SIM_REJECT:-FastMove}
-      ADMIN_TOKEN: ${I2C_ADMIN_TOKEN:-local-admin}   # /admin in the console and `i2c admin ...`; set your own outside a laptop
+      ADMIN_TOKEN: ${I2C_ADMIN_TOKEN:-}
+      I2C_KEY: ${I2C_KEY:-}
+      I2C_NAME: ${I2C_NAME:-Owner}
+      I2C_USERS: ${I2C_USERS:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      I2C_EMAIL_FROM: ${I2C_EMAIL_FROM:-}
+      I2C_PUBLIC_URL: ${I2C_PUBLIC_URL:-}
+      I2C_VOICE_HOST: host.docker.internal
+      I2C_VOICE_TOKEN: ${I2C_VOICE_TOKEN:-}
+      I2C_DEMO: ${I2C_DEMO:-false}
       INTAKE_WATCH_SECONDS: "5"    # payment detection: how often data/inbox/<tenant>/ is checked for new files
       <<: *db
-    volumes: [./data:/data]
+    volumes: ["${I2C_DATA_DIR:-./data/${COMPOSE_PROJECT_NAME}}:/data"]
     depends_on: [gateway]
     healthcheck:                   # the JRE image has no curl; bash's /dev/tcp asks GET /api/health
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8090 && printf 'GET /api/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"ok\":true' <&3"]
@@ -122,8 +125,11 @@ services:
   web:
     build: { context: ., dockerfile: web/Dockerfile }
     image: i2c/web
-    environment: { I2C_API_URL: http://api:8090 }
-    ports: ["3000:3000"]
+    environment:
+      I2C_API_URL: http://api:8090
+      I2C_WORKSPACE: ${COMPOSE_PROJECT_NAME}
+      I2C_SECURE_COOKIE: ${I2C_SECURE_COOKIE:-false}
+    ports: ["127.0.0.1:${I2C_PORT:-3000}:3000"]
     depends_on: { api: { condition: service_healthy } }
     healthcheck:                   # through the /api proxy, so "healthy" means the console can reach the API
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -145,7 +151,8 @@ services:
     profiles: [cli]
     environment:
       I2C_URL: http://web:3000
-      I2C_ADMIN_TOKEN: ${I2C_ADMIN_TOKEN:-local-admin}
+      I2C_ADMIN_TOKEN: ${I2C_ADMIN_TOKEN:-}
+      I2C_KEY: ${I2C_CLI_KEY:-${I2C_KEY:-}}
       I2C_TENANT: ${I2C_TENANT:-}
     volumes: ["./:/work:ro"]      # so `import customers /work/samples/...` and `bank upload /work/...` can read your files
     working_dir: /work

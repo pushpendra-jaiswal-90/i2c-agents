@@ -2,8 +2,9 @@
 
 import { Suspense, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
-import { ActionLog, Badge, Drawer, ErrorNote, Loading, Money, useAction, useLoad, useName } from "@/components/ui";
+import { ActionLog, Badge, Drawer, ErrorNote, Loading, Money, useAction, useLoad } from "@/components/ui";
 
 const filters = [
   ["", "All"],
@@ -28,6 +29,7 @@ function Receipts() {
   const status = params.get("status") || "";
   const cases = useLoad(() => I2C.cases(tenant), [tenant]);
   const [open, setOpen] = useState(params.get("case")); // linked from Needs attention
+  const { can } = useWorkspace();
   const act = useAction();
   const rows = (cases.data || []).filter((c) => !status || c.status === status);
   const approved = (cases.data || []).filter((c) => c.status === "awaiting_approval").length;
@@ -40,10 +42,10 @@ function Receipts() {
           <p className="muted">Every incoming payment, from any bank file, with what the cash application agent did with it.</p>
         </div>
         <div className="actions">
-          <button disabled={!!act.busy} onClick={() => act.run("run", () => I2C.runCashApplication(tenant), cases.reload)}>
+          <button disabled={!can("operator") || !!act.busy} onClick={() => act.run("run", () => I2C.runCashApplication(tenant), cases.reload)}>
             {act.busy === "run" ? "Running…" : "Run cash application"}
           </button>
-          <button className="secondary" disabled={!!act.busy || approved === 0} title="Posts the receipts a person has approved"
+          <button className="secondary" disabled={!can("treasury") || !!act.busy || approved === 0} title="Posts the receipts a person has approved"
             onClick={() => act.run("resume", () => I2C.resumeApproved(tenant), cases.reload)}>
             {act.busy === "resume" ? "Posting…" : "Post approved receipts"}
           </button>
@@ -108,7 +110,7 @@ function Receipts() {
 
 function CaseDrawer({ tenant, caseId, onClose, onChanged }) {
   const d = useLoad(() => I2C.caseDetail(tenant, caseId), [tenant, caseId]);
-  const [approver, setApprover] = useName("i2c.approver");
+  const { role, name: approver } = useWorkspace();
   const act = useAction();
   const c = d.data;
   return (
@@ -171,18 +173,18 @@ function CaseDrawer({ tenant, caseId, onClose, onChanged }) {
               </ul>
             </>
           ) : null}
-          {c.row.status === "suggested" ? (
+          {c.row.status === "suggested" && ["individual","operator"].includes(role) ? (
             <form className="approve" onSubmit={(e) => {
               e.preventDefault();
               act.run("confirm", () => I2C.confirmCase(tenant, caseId, approver), () => Promise.all([d.reload(), onChanged()]));
             }}>
               <p>Auto mode was off when this payment arrived, so the match above waits for a person. Confirm it to post
                 (amounts above the approval limit still go to a named approver).</p>
-              <input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="Your name" required minLength={2} />
+              <strong>{approver}</strong>
               <button disabled={!!act.busy}>{act.busy === "confirm" ? "Posting…" : "Confirm and post"}</button>
             </form>
           ) : null}
-          {c.row.status === "awaiting_approval" && c.approvals.length === 0 ? (
+          {c.row.status === "awaiting_approval" && c.approvals.length === 0 && ["individual","approver"].includes(role) ? (
             <form className="approve" onSubmit={(e) => {
               e.preventDefault();
               act.run("approve", () => I2C.approveCase(tenant, caseId, approver), () => Promise.all([d.reload(), onChanged()]));
@@ -194,7 +196,7 @@ function CaseDrawer({ tenant, caseId, onClose, onChanged }) {
               </p>
               <label>
                 Approver
-                <input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="Your name" required minLength={2} />
+                <strong>{approver}</strong>
               </label>
               <button disabled={!!act.busy}>{act.busy ? "Approving…" : "Approve"}</button>
             </form>

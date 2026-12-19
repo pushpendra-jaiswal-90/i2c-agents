@@ -1,0 +1,19 @@
+{
+  "_comment": "Cashfree Payments PG webhooks (2023-08-01 version). Amounts in rupees (major units). Settlement field names are from Cashfree's settlement webhook; check them against your account's sample before going live.",
+  "id": "cashfree", "name": "Cashfree Payments", "signature": "cashfree",
+  "event_field": "type", "amount_minor": false, "default_currency": "INR",
+  "kinds": {
+    "captured": { "events": ["PAYMENT_SUCCESS_WEBHOOK"],
+      "fields": { "id": "data.payment.cf_payment_id", "amount": "data.payment.payment_amount", "currency": "data.payment.payment_currency",
+                  "request_ref": "data.order.order_tags.request_id|data.order.order_id", "method": "data.payment.payment_group", "utr": "data.payment.bank_reference" } },
+    "failed": { "events": ["PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK"],
+      "fields": { "id": "data.payment.cf_payment_id", "amount": "data.payment.payment_amount", "currency": "data.payment.payment_currency",
+                  "request_ref": "data.order.order_tags.request_id|data.order.order_id", "error": "data.payment.payment_message" } },
+    "refunded": { "events": ["REFUND_STATUS_WEBHOOK"],
+      "fields": { "id": "data.refund.cf_refund_id", "payment_id": "data.refund.cf_payment_id", "amount": "data.refund.refund_amount", "currency": "data.refund.refund_currency",
+                  "request_ref": "data.refund.order_id" } },
+    "settled": { "events": ["SETTLEMENT_SUCCESS"],
+      "fields": { "id": "data.settlement.cf_settlement_id", "amount": "data.settlement.settlement_amount", "fee": "data.settlement.service_charge",
+                  "tax": "data.settlement.service_tax", "utr": "data.settlement.settlement_utr", "payment_ids": "data.settlement.payment_ids" } }
+  }
+}
