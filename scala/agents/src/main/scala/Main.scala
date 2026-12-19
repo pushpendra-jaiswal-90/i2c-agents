@@ -27,7 +27,13 @@ object Main:
   bank-sim --tenant T
   synth [--tenant synth-in] [--customers 2000] [--months 24] [--receipts 1500] [--vendors 200] [--seed 42] [--as-of D]
   risk score --tenant T [--as-of D]      risk orders --tenant T      risk check --tenant T --customer C --amount 250000.00
-  evaluate [--gold gold.json] [--ap no]  evaluate-risk --tenant T"""
+  evaluate [--gold gold.json] [--ap no]  evaluate-risk --tenant T
+  deductions run --tenant T              credit propose --tenant T          quality check --tenant T [--days 7]
+  forecast --tenant T [--currency C] [--weeks 13] [--as-of D]
+  remittance read --tenant T --file F    read a remittance PDF or email; values not found in it go to field review
+  journal --tenant T [--as-of D] [--dry-run no]      SAP FI journal of the day's postings
+  webhooks deliver                       practice evaluate                  policy show --tenant T
+  audit verify --tenant T                migrate"""
 
   def main(args: Array[String]): Unit =
     // print rupee signs and Indian names correctly whatever the terminal locale says
@@ -36,9 +42,36 @@ object Main:
     def need(k: String) = flags.getOrElse(k, fail(s"missing --$k"))
     def asOf = flags.get("as-of").map(java.time.LocalDate.parse).getOrElse(java.time.LocalDate.now())
     try
+      val products = pos match
+        case ("ap"|"bank-sim") :: _ => Set("ap")
+        case "template" :: _ if flags.get("doc-type").contains("payment_advice") => Set("ap")
+        case ("cash"|"invoice"|"intake"|"risk"|"template"|"forecast"|"credit"|"deductions"|"quality"|
+              "remittance"|"replies"|"journal"|"message"|"connectors") :: _ => Set("ar")
+        case _ => Set.empty[String]
+      if products.nonEmpty then
+        Platform.migrate()
+        val missing=products -- Subscriptions.active()
+        if missing.nonEmpty then fail(s"Active subscription required for ${missing.mkString(", ")}")
       pos match
-        case List("seed") => Seed.main()
-        case List("seed", "reset") => Seed.main(reset = true)
+        case List("seed") => Seed.main(); TargetSeed.run(reset = false)
+        case List("seed", "reset") => Seed.main(reset = true); TargetSeed.run(reset = true)
+        case List("deductions", "run") => Deductions.run(need("tenant"))
+        case List("credit", "propose") => Credit.propose(need("tenant"))
+        case List("forecast") => Forecast.run(need("tenant"), flags.get("currency"), flags.get("weeks").map(_.toInt).getOrElse(13), asOf)
+        case List("quality", "check") => println(s"${InvoiceQuality.checkRecent(need("tenant"), flags.get("days").map(_.toInt).getOrElse(7))} invoice(s) checked")
+        case List("remittance", "read") =>
+          val f = java.nio.file.Path.of(need("file"))
+          val r = Extraction.ingest(need("tenant"), f.getFileName.toString, java.nio.file.Files.readAllBytes(f), flags.getOrElse("by", "cli"))
+          println(s"${r.id}: ${r.status} by ${r.method}, ${r.tasks} field(s) to check, customer ${r.customer.getOrElse("unknown")}")
+        case List("journal") => println(Integrations.journal(need("tenant"), asOf, flags.get("dry-run").forall(_ != "no"), flags.getOrElse("by", "cli")).render(indent = 2))
+        case List("webhooks", "deliver") => val (d, f) = Integrations.deliver(); println(s"$d delivered, $f failed")
+        case List("practice", "evaluate") => if !TargetSeed.evaluate() then sys.exit(1)
+        case List("policy", "show") => println(Policy.get(need("tenant")).render(indent = 2))
+        case List("audit", "verify") =>
+          Platform.migrate()
+          Db.use(db => Db.rows(db, "SELECT checked, broken_at FROM audit_verify(?)", need("tenant"))(r => (r.getLong(1), Option(r.getObject(2))))).foreach { (n, b) =>
+            println(s"$n chained audit row(s) checked: ${b.map(x => s"BROKEN at row $x").getOrElse("intact")}"); if b.isDefined then sys.exit(1) }
+        case List("migrate") => Platform.migrate(); Platform.applied().foreach((id, at) => println(s"$id  $at"))
         case List("synth") =>
           val d = Synth.Opts()
           Synth.run(Synth.Opts(flags.getOrElse("tenant", d.tenant), flags.get("customers").map(_.toInt).getOrElse(d.customers),
@@ -53,6 +86,27 @@ object Main:
         case List("cash", "approve") => CashApp.approve(need("case"), need("approver"))
         case List("cash", "resume") => CashApp.resume(need("tenant"))
         case List("cash", "confirm") => CashApp.confirm(need("case"), need("by"))
+        case List("cash", "investigate") => println(Reasoner.investigate(need("case"), "agent:exception-reasoner").render(indent = 2))
+        case List("cash", "adopt") => println(Reasoner.adopt(need("case"), need("by")))
+        case List("connectors", "put") =>
+          val c = Connectors.put(need("tenant"), need("id"), need("kind"), flags.getOrElse("mode", "sandbox"),
+            flags.get("config").map(j => ujson.Obj.from(ujson.read(j).obj)).getOrElse(ujson.Obj()), need("by"))
+          println(c.json.render())
+        case List("connectors", "run") => println(Connectors.run(need("tenant"), need("id"), flags.getOrElse("by", "system:cli")))
+        case List("connectors", "list") => Connectors.list(need("tenant")).foreach(c => println(f"${c.id}%-16s ${c.kind}%-14s ${c.mode}%-8s ${if c.enabled then "on" else "OFF"}%-4s ${c.lastResult.getOrElse("")}"))
+        case List("message", "send") =>
+          println(Connectors.Messaging.send(need("tenant"), need("channel"), flags.get("customer"), need("to"), need("text"), flags.get("template"), flags.getOrElse("by", "system:cli")).render())
+        case List("secrets", "put") =>
+          val v = Option(System.console()).map(c => new String(c.readPassword(s"value for ${need("name")}: "))).getOrElse(scala.io.StdIn.readLine())
+          Secrets.put(flags.getOrElse("tenant", "*"), need("name"), v, need("by")); println("stored")
+        case List("secrets", "list") => Secrets.list(flags.getOrElse("tenant", "*")).foreach(i => println(f"${i.name}%-32s ${i.keyVersion}%-4s ${i.createdBy}%-20s ${i.createdAt}  read ${i.lastReadAt.getOrElse("never")}"))
+        case List("secrets", "rotate") => println(s"${Secrets.rotate(need("by"))} secret(s) re-sealed under ${Secrets.keys.head._1}")
+        case List("rls", "check") =>
+          val missing = Rls.uncovered()
+          println(if missing.isEmpty then "row-level security: every tenant table has a policy" else s"tables without a policy: ${missing.mkString(", ")}")
+        case List("replies", "read") =>
+          val f = java.nio.file.Paths.get(need("file"))
+          println(Replies.ingest(need("tenant"), need("from"), "", java.nio.file.Files.readString(f), "agent:reply-reader").render(indent = 2))
         case List("intake", "settings") =>
           def onOff(k: String) = flags.get(k).map { case "on" | "true" | "yes" => true; case "off" | "false" | "no" => false; case v => fail(s"--$k on|off, not $v") }
           val t = need("tenant")
@@ -83,6 +137,11 @@ object Main:
         case List("ap", "status") => Payables.status(need("tenant"), need("file"))
         case List("ap", "debits") => Payables.debits(need("tenant"))
         case List("bank-sim") => BankSim.respond(need("tenant"))
+        case List("shadow-evaluate") =>
+          Platform.migrate()
+          val t=need("tenant")
+          val labels=ujson.read(java.nio.file.Files.readString(java.nio.file.Path.of(Config.dataDir).resolve(need("gold"))))("cases").arr.toList
+          EvalGate.shadow(t,labels.filter(_("tenant").str==t),flags.getOrElse("source","bank"))
         case List("evaluate") => Evaluate.main(flags.getOrElse("gold", "gold.json"), flags.get("ap").forall(_ != "no"))
         case _ => fail(usage)
     catch

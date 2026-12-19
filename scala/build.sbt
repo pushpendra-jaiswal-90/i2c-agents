@@ -10,6 +10,11 @@ val upickle   = "com.lihaoyi" %% "upickle" % "4.4.3"
 val anthropic = "com.anthropic" % "anthropic-java" % "3.19.0"
 val scalaXml  = "org.scala-lang.modules" %% "scala-xml" % "2.4.0"
 val munit     = "org.scalameta" %% "munit" % "1.3.6" % Test
+val bcprov    = "org.bouncycastle" % "bcprov-jdk18on" % "1.87"   // scrypt password hashing
+val pdfbox    = "org.apache.pdfbox" % "pdfbox" % "3.0.8"          // text of remittance PDFs
+val nimbus    = "com.nimbusds" % "nimbus-jose-jwt" % "10.11.1"    // OIDC ID token checks (JWKS, RS256/ES256)
+val sshd      = "org.apache.sshd" % "sshd-sftp" % "2.21.0"        // bank SFTP connector
+val otelApi   = "io.opentelemetry" % "opentelemetry-api" % "1.60.1" // spans; a no-op unless the OpenTelemetry Java agent is attached
 
 def fatJar(name: String) = Seq(
   assembly / assemblyJarName := s"$name.jar",
@@ -41,13 +46,13 @@ lazy val gateway = (project in file("gateway"))
 // Agents (cash application, invoicing, AP payments), seed data and evaluation: MCP clients through the gateway
 lazy val agents = (project in file("agents"))
   .settings(name := "agents", Compile / unmanagedSourceDirectories += (ThisBuild / baseDirectory).value / "shared/src/main/scala",
-    libraryDependencies ++= Seq(mcpSdk, postgres, slf4j, upickle, anthropic, scalaXml, munit), fatJar("agents"))
+    libraryDependencies ++= Seq(mcpSdk, postgres, slf4j, upickle, anthropic, scalaXml, bcprov, pdfbox, sshd, otelApi, munit), fatJar("agents"))
 
 // API models in shared/ are compiled into both the JVM API and the Scala.js client: one source of truth for the JSON contract.
 
 // HTTP API for the web UI: reads the ledgers, and runs the agents (through the gateway) when a person clicks
 lazy val api = (project in file("api")).dependsOn(agents)
-  .settings(name := "api", libraryDependencies ++= Seq(jetty, munit), fatJar("api")) // shared/ comes in through agents
+  .settings(name := "api", libraryDependencies ++= Seq(jetty, nimbus, munit), fatJar("api")) // shared/ comes in through agents
 
 // Scala.js client for the Next.js app: typed API calls, shared models, money formatting. Emits an ES module into web/lib/i2c.
 lazy val webClient = (project in file("web-client")).enablePlugins(ScalaJSPlugin)

@@ -1,12 +1,13 @@
 "use client";
 
+import { useWorkspace } from "@/components/workspace";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { I2C } from "@/lib/api";
 import { ActionLog, ErrorNote, Loading, useAction, useLoad } from "@/components/ui";
 
-const steps = [
+const allSteps = [
   ["company", "Company"],
   ["bank", "Bank account"],
   ["customers", "Customers"],
@@ -30,8 +31,12 @@ function Onboard() {
   const sp = useSearchParams();
   const router = useRouter();
   const tenant = sp.get("tenant") || "";
-  const step = sp.get("step") || (tenant ? "bank" : "company");
+  const {modules=[]}=useWorkspace();
+  const steps=allSteps.filter(([id])=>["customers","invoices"].includes(id)?modules.includes("ar"):["vendors","bills"].includes(id)?modules.includes("ap"):true);
+  const requested = sp.get("step") || (tenant ? "bank" : "company");
+  const step=steps.some(([id])=>id===requested)?requested:"bank";
   const status = useLoad(() => (tenant ? I2C.onboarding(tenant) : Promise.resolve(null)), [tenant]);
+  if(!modules.length) return <Link href="/">Choose a paid module before onboarding</Link>;
   const go = (s, t = tenant) => router.replace(`/onboard?tenant=${encodeURIComponent(t)}&step=${s}`, { scroll: false });
   const done = (name) => status.data?.steps.find((x) => x.status === name)?.n === 1;
   const next = (s) => steps[steps.findIndex(([k]) => k === s) + 1]?.[0] || "score";
@@ -297,21 +302,24 @@ function ImportStep({ kind, tenant, existing, onImported, onNext, optional }) {
 function GoLive({ status, onDone }) {
   const act = useAction();
   const t = status.tenant;
+  const {modules=[]}=useWorkspace();
+  const ar=modules.includes("ar");
+  const ap=modules.includes("ap");
   return (
     <div className="panel">
       <h2 className="flush">Go live</h2>
       <ul className="checklist">
         <li className={status.bankAccounts ? "ok" : ""}>{status.bankAccounts} bank account(s)</li>
-        <li className={status.customers ? "ok" : ""}>{status.customers.toLocaleString("en-IN")} customers, {status.invoices.toLocaleString("en-IN")} invoices</li>
-        <li className={status.vendors ? "ok" : ""}>{status.vendors.toLocaleString("en-IN")} vendors, {status.bills.toLocaleString("en-IN")} bills</li>
-        <li className={status.scored ? "ok" : ""}>{status.scored ? `${status.scored.toLocaleString("en-IN")} customers scored for churn and credit risk` : "Customers not scored yet"}</li>
+        {ar && <li className={status.customers ? "ok" : ""}>{status.customers.toLocaleString("en-IN")} customers, {status.invoices.toLocaleString("en-IN")} invoices</li>}
+        {ap && <li className={status.vendors ? "ok" : ""}>{status.vendors.toLocaleString("en-IN")} vendors, {status.bills.toLocaleString("en-IN")} bills</li>}
+        {ar && <li className={status.scored ? "ok" : ""}>{status.scored ? `${status.scored.toLocaleString("en-IN")} customers scored for churn and credit risk` : "Customers not scored yet"}</li>}
       </ul>
       <div className="row">
-        <button disabled={!!act.busy || status.customers === 0} onClick={() => act.run("score", () => I2C.scoreCustomers(t.id), onDone)}>
+        {ar && <button disabled={!!act.busy || status.customers === 0} onClick={() => act.run("score", () => I2C.scoreCustomers(t.id), onDone)}>
           {act.busy ? "Scoring…" : status.scored ? "Score again" : "Score customers"}
-        </button>
-        <Link className="button secondary-link" href={`/t/${t.id}/bank`}>Upload a bank statement</Link>
-        <Link className="button secondary-link" href={`/t/${t.id}/attention`}>Open Needs attention</Link>
+        </button>}
+        <Link className="button secondary-link" href={`/t/${t.id}${ar?"":"/ap"}/bank`}>Upload a bank statement</Link>
+        <Link className="button secondary-link" href={`/t/${t.id}${ar?"":"/ap"}/attention`}>Open Needs attention</Link>
       </div>
       <ActionLog result={act.result} onClose={act.clear} />
       <ErrorNote error={act.error} />

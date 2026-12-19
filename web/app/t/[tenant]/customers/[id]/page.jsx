@@ -1,5 +1,7 @@
 "use client";
 
+import Original from "@/components/original";
+
 import Link from "next/link";
 import { useState } from "react";
 import { useParams } from "next/navigation";
@@ -90,7 +92,7 @@ export default function Customer() {
           <tbody>
             {d.openInvoices.map((i) => (
               <tr key={i.invoiceId}>
-                <td className="mono">{i.invoiceId}</td><td>{i.invoiceDate}</td>
+                <td className="mono">{i.invoiceId} · <Original kind="invoices" id={i.invoiceId} /></td><td>{i.invoiceDate}</td>
                 <td>{i.dueDate}{i.dueDate < new Date().toISOString().slice(0, 10) ? <span className="badge bad" style={{ marginLeft: 6 }}>overdue</span> : null}</td>
                 <td className="n"><Money cents={i.openCents} currency={i.currency} /></td>
               </tr>

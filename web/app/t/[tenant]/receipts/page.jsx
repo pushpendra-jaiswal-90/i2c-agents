@@ -1,5 +1,7 @@
 "use client";
 
+import Original from "@/components/original";
+
 import { Suspense, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useWorkspace } from "@/components/workspace";
@@ -72,7 +74,7 @@ function Receipts() {
         <table>
           <thead>
             <tr>
-              <th>Bank reference</th>
+              <th>Bank reference</th><th>File</th>
               <th>Customer</th>
               <th>Rail</th>
               <th>Source</th>
@@ -86,7 +88,7 @@ function Receipts() {
             {rows.map((c) => (
               <tr key={c.caseId} className="clickable" onClick={() => setOpen(c.caseId)} tabIndex={0}
                 onKeyDown={(e) => e.key === "Enter" && setOpen(c.caseId)}>
-                <td className="mono">{c.paymentRef}</td>
+                <td className="mono">{c.paymentRef}</td><td><Original kind="receipts" id={c.paymentRef} /></td>
                 <td>{c.customerId || <span className="muted">unknown</span>}</td>
                 <td>{c.rail || ""}</td>
                 <td className="muted">{c.sourceFormat || ""}</td>
@@ -133,12 +135,12 @@ function CaseDrawer({ tenant, caseId, onClose, onChanged }) {
               <h3>Applied to</h3>
               <table className="compact">
                 <thead>
-                  <tr><th>Invoice</th><th className="n">Applied</th><th className="n">Deduction</th><th>Reason</th><th>Matched by</th></tr>
+                  <tr><th>Invoice</th><th>File</th><th className="n">Applied</th><th className="n">Deduction</th><th>Reason</th><th>Matched by</th></tr>
                 </thead>
                 <tbody>
                   {c.applications.map((a) => (
                     <tr key={a.invoiceId}>
-                      <td className="mono">{a.invoiceId}</td>
+                      <td className="mono">{a.invoiceId}</td><td><Original kind="invoices" id={a.invoiceId} /></td>
                       <td className="n"><Money cents={a.appliedCents} currency={c.row.currency} /></td>
                       <td className="n">{a.deductionCents ? <Money cents={a.deductionCents} currency={c.row.currency} /> : ""}</td>
                       <td>

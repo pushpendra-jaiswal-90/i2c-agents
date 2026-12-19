@@ -1,4 +1,5 @@
 "use client";
+import Original from "@/components/original";
 
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -59,7 +60,7 @@ function PaymentRequests() {
                 {d.requests.map((r) => (
                   <tr key={r.requestId} className="clickable" onClick={() => setOpen(r.requestId)}>
                     <td className="mono">{r.requestId}</td>
-                    <td className="mono">{r.invoiceId}</td>
+                    <td className="mono">{r.invoiceId} · <Original kind="invoices" id={r.invoiceId} /></td>
                     <td>{r.customerName}</td>
                     <td className="n"><Money cents={r.amountCents} currency={r.currency} /></td>
                     <td className="n"><Money cents={r.paidCents} currency={r.currency} /></td>

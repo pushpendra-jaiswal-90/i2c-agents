@@ -17,6 +17,7 @@ object Config:
   val dbPassword: String  = sys.env.getOrElse("DB_PASSWORD", "i2c")
   val dataDir: String     = sys.env.getOrElse("DATA_DIR", "./data")
   val llmModel: String    = sys.env.getOrElse("LLM_MODEL", "claude-opus-5-5")
+  def demo: Boolean       = sys.env.get("I2C_DEMO").contains("true")
   // Code decides; these are the agent's own thresholds. Money thresholds live in the gateway policy.
   val minConfidenceToPost = 0.90
   val autoPostTypes = Set("clean", "short_pay", "partial", "tds_withheld", "bank_charges")

@@ -38,6 +38,7 @@ object Market:
   private def asset(r: ResultSet) = MarketAsset(r.getString("ref"),Option(r.getString("party")).getOrElse(""),
     r.getString("currency"),r.getLong("balance"),r.getString("due"))
   def assets(t: String,kind: String,query: String) = Db.use { c =>
+    Billing.current.require(side(kind))
     val term = "%" + query.take(100) + "%"
     Db.rows(c,"""SELECT * FROM market_assets a WHERE tenant_id=? AND side=? AND (?='refinance' OR due>current_date)
       AND (ref ILIKE ? OR party ILIKE ?) AND NOT EXISTS (SELECT 1 FROM market_listings l
@@ -46,6 +47,7 @@ object Market:
       ORDER BY due,ref LIMIT 100""",t,side(kind),kind,term,term)(asset)
   }
   private def lockAsset(c: Connection,t: String,kind: String,ref: String): MarketAsset =
+    Billing.current.require(side(kind))
     val source = if side(kind) == "ar" then "invoices WHERE invoice_id" else "bills WHERE bill_id"
     if Db.rows(c,s"SELECT 1 FROM $source=? AND tenant_id=? FOR UPDATE",ref,t)(_.getInt(1)).isEmpty then throw missing
     Db.rows(c,"SELECT * FROM market_assets WHERE tenant_id=? AND side=? AND ref=? AND (?='refinance' OR due>current_date)",
@@ -98,6 +100,8 @@ object Market:
     MarketResult(key)
   }
   def withdraw(t: String,who: String,id: String) = tx { c =>
+    val kind=Db.rows(c,"SELECT kind FROM market_listings WHERE tenant_id=? AND id=? FOR UPDATE",t,id)(_.getString(1)).headOption.getOrElse(throw missing)
+    Billing.current.require(side(kind))
     if Db.exec(c,"UPDATE market_listings SET withdrawn=true WHERE tenant_id=? AND id=? AND selected IS NULL AND NOT withdrawn",t,id)!=1 then throw missing
     record(c,t,who,"withdrawn",id)
   }

@@ -1,0 +1,5 @@
+duckdb==2.0.1
+fakesnow==0.14.2
+sqlglot==30.41.0
+pyarrow==26.0.1
+snowflake-connector-python==5.4.0

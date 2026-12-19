@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 pw=$(openssl rand -hex 24)
 db=$(docker run --rm -d -e POSTGRES_PASSWORD="$pw" -p 127.0.0.1::5432 postgres:16-alpine)
 cleanup() {
-  for pid in ${webpid:-} ${apipid:-}; do kill "$pid" 2>/dev/null || true; done
+  for pid in ${voicepid:-} ${webpid:-} ${apipid:-}; do kill "$pid" 2>/dev/null || true; done
   docker stop "$db" >/dev/null
 }
 trap cleanup EXIT
@@ -20,6 +20,8 @@ INSERT INTO tenant_bank_accounts VALUES ('one','acct','test','123','test','INR',
 INSERT INTO payment_runs(run_id,tenant_id,account_id,status,total_cents,currency_mix) VALUES ('r1','one','acct','draft',100,'INR');
 SQL
 unset I2C_KEY ADMIN_TOKEN RESEND_API_KEY I2C_EMAIL_FROM I2C_PUBLIC_URL
+export I2C_BILLING_TOKEN=$(openssl rand -hex 32)
+export I2C_VOICE_TOKEN=$(openssl rand -hex 32) I2C_VOICE_HOST=127.0.0.1
 key=$(openssl rand -hex 32)
 export I2C_USERS="[{\"name\":\"Mira\",\"key\":\"$key\",\"role\":\"approver\",\"companies\":[\"one\"]}]"
 start_api() {
@@ -41,9 +43,12 @@ check 200 -c "$tmp/session" -X POST -H "Authorization: Bearer $key" "$base/sessi
 check 200 -b "$tmp/session" "$base/tenants"
 grep -q First "$tmp/body"
 if grep -q Second "$tmp/body"; then exit 1; fi
+check 403 -b "$tmp/session" "$base/t/one/voice"
 check 404 -b "$tmp/session" "$base/t/two/runs"
 check 403 -b "$tmp/session" -X POST "$base/t/one/runs/propose"
-check 200 -b "$tmp/session" -d '{"approver":"Spoof"}' "$base/t/one/runs/r1/approve"
+check 403 -b "$tmp/session" -d '{}' "$base/t/one/runs/r1/approve"
+sql -c "INSERT INTO module_payments(product,payment_ref,starts_at,ends_at) VALUES ('ap','initial','2020-01-01','2099-01-01')"
+check 200 -b "$tmp/session" -d '{"approver":"Spoof"}'  "$base/t/one/runs/r1/approve"
 test "$(sql -Atc 'SELECT approver FROM approvals')" = Mira
 check 200 -X DELETE -b "$tmp/session" "$base/session"
 check 401 -b "$tmp/session" "$base/tenants"
@@ -60,9 +65,11 @@ check 200 -c "$tmp/session" -X POST -H "Authorization: Bearer $I2C_KEY" "$base/s
 check 200 -b "$tmp/session" "$base/tenants"
 grep -q First "$tmp/body"
 grep -q Second "$tmp/body"
+source tests/billing.sh
 sql -c "INSERT INTO payment_runs(run_id,tenant_id,account_id,status,total_cents,currency_mix) VALUES ('r2','one','acct','draft',100,'INR')"
 check 200 -b "$tmp/session" -X POST "$base/t/one/runs/r2/approve"
 test "$(sql -Atc "SELECT approver FROM approvals WHERE subject='r2'")" = "Priya Shah"
 source tests/marketplace.sh
+source tests/voice.sh
 source tests/collections.sh
 echo "Workspace smoke test passed"

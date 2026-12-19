@@ -8,7 +8,7 @@ import upickle.default.ReadWriter
 
 final case class ApiError(error: String, message: String) derives ReadWriter
 
-final case class Tenant(id: String, name: String, country: String, baseCurrency: String, gstin: Option[String]) derives ReadWriter
+final case class Tenant(id: String, name: String, country: String, baseCurrency: String, gstin: Option[String], product: String = "enterprise") derives ReadWriter
 
 final case class Amount(currency: String, cents: Long) derives ReadWriter
 final case class StatusCount(status: String, n: Int) derives ReadWriter

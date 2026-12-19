@@ -25,7 +25,15 @@ object Api:
   val startedAt: String = java.time.Instant.now().toString.take(19).replace('T', ' ')
   private val locks = ConcurrentHashMap[String, Object]()
   /** One agent action per tenant at a time, so two clicks never race on the same receipts or run. */
-  private[server] def exclusive[T](tenant: String)(f: => T): T = locks.computeIfAbsent(tenant, _ => new Object).synchronized(f)
+  private[server] def exclusive[T](tenant: String)(f: => T): T = locks.computeIfAbsent(tenant, _ => new Object).synchronized {
+    // a session-level advisory lock held on its own connection for the duration of the action
+    val c = Db.conn()
+    try
+      val st = c.prepareStatement("SELECT pg_advisory_lock(hashtext(?))"); st.setString(1, "tenant-action:" + tenant); st.execute(); st.close()
+      f
+    finally
+      try { val u = c.prepareStatement("SELECT pg_advisory_unlock(hashtext(?))"); u.setString(1, "tenant-action:" + tenant); u.execute(); u.close() } finally c.close()
+  }
 
   /** Run an agent action and hand back what it printed. */
   private[server] def action(tenant: String)(f: => Unit): ActionResult = exclusive(tenant) {
@@ -48,8 +56,8 @@ object Api:
   private def inbox(tenant: String): Path = Path.of(Config.dataDir, "inbox", tenant)
 
   def tenants(): List[Tenant] =
-    rows("SELECT tenant_id, name, country, base_currency, gstin FROM tenants ORDER BY tenant_id")(r =>
-      Tenant(r.getString(1), r.getString(2), r.getString(3), r.getString(4), opt(r, 5)))
+    rows("SELECT tenant_id, name, country, base_currency, gstin, product FROM tenants ORDER BY tenant_id")(r =>
+      Tenant(r.getString(1), r.getString(2), r.getString(3), r.getString(4), opt(r, 5), r.getString(6)))
 
   def tenant(id: String): Tenant = tenants().find(_.id == id).getOrElse(throw HttpError(404, "unknown_tenant", s"no tenant $id"))
 
@@ -212,41 +220,81 @@ object Api:
   def route(method: String, path: List[String], body: => String, q: Map[String, String] = Map.empty, adminToken: Option[String] = None,
             raw: => Array[Byte] = Array.emptyByteArray, header: String => Option[String] = _ => None, remote: Option[String] = None): (Int, String) =
     def ok[T: ReadWriter](v: T) = (200, write(v))
+    lazy val plan = Billing.current
     lazy val user = Access.directory.authenticate(header("Authorization"))
     path match
+      case List("api","billing",event @ ("settled"|"refunded")) if method=="POST" =>
+        ok(Billing.record(header("X-Billing-Token"),event,body))
       case List("api", "health") => (200, """{"ok":true}""")
-      case List("api", "reply") if method == "GET" => ok(Collections.window(header("Authorization")))
-      case List("api", "reply") if method == "POST" => ok(Collections.reply(header("Authorization"),read[PaymentReply](body)))
+      // single sign-on (OIDC) and directory provisioning (SCIM); both answer 404 when not configured
+      case List("api", "sso") if method == "GET" => (200, ujson.Obj("enabled" -> Sso.configured.isDefined).render())
+      case List("api", "sso", "start") if method == "GET" =>
+        val s = Sso.configured.getOrElse(throw HttpError(404, "sso_off", "single sign-on is not configured"))
+        (200, ujson.Obj("redirect" -> Sso.start(s)).render())
+      case List("api", "sso", "callback") if method == "GET" =>
+        val s = Sso.configured.getOrElse(throw HttpError(404, "sso_off", "single sign-on is not configured"))
+        q.get("error").foreach(e => throw HttpError(401, "sso_refused", s"the identity provider said: $e"))
+        LoginLimiter.check(remote.getOrElse("?"))
+        Sso.callback(s, q.getOrElse("code", throw HttpError(400, "sso_code", "no code")), q.getOrElse("state", "")) match
+          case i2c.agents.Users.Ok(token, u) => (200, ujson.Obj("token" -> s"s.$token", "name" -> u.name, "role" -> u.role).render())
+          case i2c.agents.Users.Refused(why) => throw HttpError(401, "sso_refused", s"sign-in refused ($why)")
+      case "api" :: "scim" :: "v2" :: rest =>
+        Scim.authorize(header("Authorization"))
+        Scim.route(method, rest, body, q, sys.env.getOrElse("SCIM_BASE_URL", "/api/scim/v2"))
+      // password sign-in: a session token the web proxy keeps server-side (the browser only gets an opaque cookie)
+      case List("api", "login") if method == "POST" =>
+        val l = read[Login](body)
+        LoginLimiter.check(remote.getOrElse("?"))
+        i2c.agents.Users.login(l.username, l.password) match
+          case i2c.agents.Users.Ok(token, u) =>
+            (200, ujson.Obj("token" -> s"s.$token", "name" -> u.name, "role" -> u.role).render())
+          case i2c.agents.Users.Refused(reason) =>
+            LoginLimiter.failed(remote.getOrElse("?"))
+            throw HttpError(401, if reason == "locked" then "locked" else "unauthorized",
+              if reason == "locked" then "Too many attempts: the account is locked for 15 minutes" else "Check your name and password")
+      case List("api", "logout") if method == "POST" =>
+        user.sessionToken.foreach(i2c.agents.Users.logout); (200, """{"ok":true}""")
+      case List("api", "reply") if method == "GET" => plan.require("ar"); ok(Collections.window(header("Authorization")))
+      case List("api", "reply") if method == "POST" => plan.require("ar"); ok(Collections.reply(header("Authorization"),read[PaymentReply](body)))
       case List("api", "quote") if method == "GET" => ok(Market.invitation(header("Authorization")))
       case List("api", "quote") if method == "POST" => ok(Market.submit(header("Authorization"), read[QuoteTerms](body)))
       // webhooks from UPI providers and banks: signed per channel, no console token
       case List("api", "intake", t, channel) if method == "POST" =>
+        plan.require("ar")
         tenant(t)
         val (status, r) = IntakeApi.webhook(t, channel, raw, header, remote)
         (status, write(r))
       // payment processor webhooks (Razorpay, Stripe, Cashfree, PayU, Adyen, PayPal): signed per processor
       case List("api", "collect", t, processor) if method == "POST" =>
+        plan.require("ar")
         tenant(t)
         val (status, r) = CollectApi.webhook(t, processor, raw, header, remote)
         (status, write(r))
       // the customer's pay page: the token in the link is the only key
-      case List("api", "pay", t, token) if method == "GET" => tenant(t); ok(CollectApi.pay(t, token))
+      case List("api", "pay", t, token) if method == "GET" => plan.require("ar"); tenant(t); ok(CollectApi.pay(t, token))
       case List("api", "admin", "audit") => AdminApi.authorize(adminToken); ok(IntakeApi.audit(None, q))
       case "api" :: "admin" :: rest => AdminApi.authorize(adminToken); AdminApi.route(method, rest, body, q)
       case List("api", "tenants") if method == "GET" => ok(tenants().filter(t => user.includes(t.id)))
       case List("api", "me") if method == "GET" =>
-        (200, ujson.Obj("name" -> user.name, "role" -> user.role, "canCreate" -> (user.companies("*") && Set("individual","manager")(user.role)), "demo" -> sys.env.get("I2C_DEMO").contains("true")).render())
-      case List("api", "tenants") if method == "POST" => user.createCompany(); ok(Onboard.createTenant(read[NewTenant](body)))
+        val obj = ujson.Obj("name" -> user.name, "role" -> user.role, "auth" -> user.authMethod,
+          "modules" -> ujson.Arr.from(plan.modules.toList.sorted.map(ujson.Str(_))), "checkout" -> Billing.checkout,
+          "permissions" -> ujson.Arr.from(user.permissions.toList.sorted.map(ujson.Str(_))),
+          "canCreate" -> (user.companies("*") && Set("individual","manager")(user.role)),
+          "demo" -> sys.env.get("I2C_DEMO").contains("true"))
+        user.email.foreach(e => obj("email") = e)
+        (200, obj.render())
+      case List("api", "tenants") if method == "POST" => user.createCompany(); plan.check(List("onboarding")); ok(Onboard.createTenant(read[NewTenant](body)))
       case "api" :: "t" :: t :: rest =>
         user.requireCompany(t)
         user.check(method, rest)
+        plan.check(rest)
         tenant(t)
-        (method, rest) match
+        TargetApi.route(user, t, method, rest, body, q).getOrElse((method, rest) match
           case ("POST", List("collections","review")) => ok(Collections.review(t,user.name,read[ReviewReminder](body)))
-          case ("GET", List("voice")) => ok(Voice.status(t,header("Authorization").get))
-          case ("POST", List("voice","enroll")) => ok(Voice.enroll(t,user.name,header("Authorization").get,read[VoiceSample](body)))
-          case ("POST", List("voice","delete")) => ok(Voice.remove(t,user.name,header("Authorization").get))
-          case ("POST", List("voice","preview")) => ok(Voice.preview(t,user.name,header("Authorization").get,read[VoicePreview](body)))
+          case ("GET", List("voice")) => ok(Voice.status(t,user.voiceKey(header("Authorization").get)))
+          case ("POST", List("voice","enroll")) => ok(Voice.enroll(t,user.name,user.voiceKey(header("Authorization").get),read[VoiceSample](body)))
+          case ("POST", List("voice","delete")) => ok(Voice.remove(t,user.name,user.voiceKey(header("Authorization").get)))
+          case ("POST", List("voice","preview")) => ok(Voice.preview(t,user.name,user.voiceKey(header("Authorization").get),read[VoicePreview](body)))
           case ("GET", List("collections")) => ok(Collections.board(t,q))
           case ("GET", List("collections","trail")) => ok(Collections.trail(t,q.getOrElse("invoice","")))
           case ("POST", List("collections","contact")) => ok(Collections.contact(t,user.name,read[APContact](body)))
@@ -257,15 +305,22 @@ object Api:
           case ("GET", List("market", "services")) => ok(Market.services(t))
           case ("POST", List("market", "services")) => ok(Market.addService(t, user.name, read[ServiceProfile](body)))
           case ("POST", List("market", "services", id, op)) => ok(Market.updateService(t, user.name, id, op))
-          case ("GET", List("market")) => ok(Market.listings(t))
+          case ("GET", List("market")) => ok(Market.listings(t).filter(l=>plan.modules(if l.kind=="ar" then "ar" else "ap")))
           case ("POST", List("market")) => ok(Market.publish(t, user.name, read[PublishListing](body)))
           case ("POST", List("market", id, "invite")) => ok(Market.invite(t, user.name, id, read[InviteFunder](body)))
           case ("POST", List("market", id, "withdraw")) => ok(Market.withdraw(t, user.name, id))
           case ("POST", List("market", id, "select", offer)) => ok(Market.select(t, user.name, id, offer))
-          case ("GET", List("summary")) => ok(summary(t))
+          case ("GET", List("summary")) => ok(plan.summary(summary(t)))
           case ("GET", List("cases")) => ok(cases(t))
           case ("GET", List("cases", id)) => ok(caseDetail(t, id))
-          case ("POST", List("cases", id, "approve")) => ok(approveCase(t, id, ApproveRequest(user.name)))
+          case ("POST", List("cases", id, "approve")) =>
+            // approval ceilings: a cash analyst approves up to the limit in the tenant policy
+            i2c.agents.Roles.ceilingKey(user.role, i2c.agents.Roles.cashApprove).foreach { k =>
+              val limit = i2c.agents.Policy.ceiling(i2c.agents.Policy.get(t), k)
+              val d = caseDetail(t, id)
+              if d.row.amountCents > limit then throw HttpError(403, "above_ceiling", s"${i2c.agents.Explain.money(d.row.amountCents, d.row.currency)} is above your approval limit")
+            }
+            ok(approveCase(t, id, ApproveRequest(user.name)))
           case ("POST", List("cases", id, "confirm")) =>
             val r = ApproveRequest(user.name)
             if !Rules.validApprover(r.approver) then throw HttpError(400, "name_required", "say who is confirming this match")
@@ -279,6 +334,8 @@ object Api:
           case ("GET", List("audit")) => ok(IntakeApi.audit(Some(t), q))
           case ("POST", List("cash", "run")) => ok(action(t)(CashApp.run(t)))
           case ("POST", List("cash", "resume")) => ok(action(t)(CashApp.resume(t)))
+          case ("GET" | "POST", List(kind @ ("invoices" | "bills" | "receipts" | "payments"), "originals")) =>
+            (200, Originals.handle(user, t, kind, q, method, body).render())
           case ("GET", List("invoices")) => ok(invoices(t, q))
           case ("GET", List("invoices", id, "html")) =>
             if !invoiceExists(t, id) then throw HttpError(404, "unknown_invoice", s"no invoice $id for $t")
@@ -310,13 +367,16 @@ object Api:
           case ("POST", List("requests", id, "simulate")) =>
             ok(CollectApi.simulate(t, id, read[SimulateProcessor](body), sys.env.getOrElse("I2C_SELF_URL", s"http://localhost:${sys.env.getOrElse("PORT", "8090")}")))
           case ("POST", List("settle")) => ok(CollectApi.settle(t, read[ManualSettlement](body).copy(by = user.name)))
-          case ("POST", List("routes")) => ok(CollectApi.routes(t, read[RouteQuery](body)))
+          case ("POST", List("routes")) =>
+            val request=read[RouteQuery](body)
+            plan.require(if request.direction=="collect" then "ar" else "ap")
+            ok(CollectApi.routes(t,request))
           case ("POST", List("routes", "clear")) =>
             val a = read[RouteClearance](body).copy(by = user.name)
             i2c.agents.PaymentRequests.clearRoute(t, a.subject, a.by, a.note, a.days)
             ok(ActionResult(true, List(s"${a.subject} cleared by ${a.by.trim} for ${a.days} days"), None))
           // needs attention, customers, credit
-          case ("GET", List("attention")) => ok(Insights.attention(t))
+          case ("GET", List("attention")) => ok(plan.attention(Insights.attention(t)))
           case ("GET", List("customers")) => ok(Insights.customers(t, q))
           case ("GET", List("customers", id)) => ok(Insights.customer(t, id))
           case ("POST", List("check-order")) => ok(Insights.checkOrder(t, read[CheckOrderRequest](body)))
@@ -325,17 +385,25 @@ object Api:
           case ("POST", List("risk", "score")) => ok(action(t)(i2c.agents.Risk.score(t, java.time.LocalDate.now())))
           case ("POST", List("risk", "orders")) => ok(action(t)(i2c.agents.Risk.decideOrders(t, java.time.LocalDate.now())))
           // onboarding
-          case ("GET", List("onboarding")) => ok(Onboard.status(t))
-          case ("POST", List("bank-accounts")) => ok(Onboard.addBankAccount(t, read[NewBankAccount](body)))
+          case ("GET", List("onboarding")) => ok(plan.onboarding(Onboard.status(t)))
+          case ("POST", List("bank-accounts")) => ok(plan.onboarding(Onboard.addBankAccount(t, read[NewBankAccount](body))))
           case ("GET", List("known", kind)) => ok(Onboard.known(t, kind))
-          case ("POST", List("import")) => ok(Onboard.importCsv(t, read[ImportRequest](body)))
-          case _ => throw HttpError(404, "not_found", s"$method /${path.mkString("/")}")
+          case ("POST", List("import")) =>
+            val req=read[ImportRequest](body)
+            plan.require(if Set("vendors","bills")(req.kind) then "ap" else "ar")
+            ok(Onboard.importCsv(t, req))
+          case _ => throw HttpError(404, "not_found", s"$method /${path.mkString("/")}"))
       case _ => throw HttpError(404, "not_found", s"$method /${path.mkString("/")}")
 
   final class Servlet extends HttpServlet:
     override def service(req: HttpServletRequest, resp: HttpServletResponse): Unit =
       val path = Option(req.getRequestURI).getOrElse("/").split('/').toList.filter(_.nonEmpty).map(java.net.URLDecoder.decode(_, UTF_8))
-      lazy val raw = req.getInputStream.readAllBytes()
+      lazy val raw =
+        if path.lastOption.contains("originals") then
+          val bytes = req.getInputStream.readNBytes(7100001)
+          if bytes.length > 7100000 then throw HttpError(413,"too_large","Maximum original size is 5 MiB.")
+          bytes
+        else req.getInputStream.readAllBytes()
       lazy val body = String(raw, UTF_8)
       val (status, json) =
         val q = Option(req.getQueryString).toList.flatMap(_.split('&')).flatMap { kv =>
@@ -345,7 +413,11 @@ object Api:
             case _ => None
         }.toMap
         val remote = Option(req.getHeader("X-Forwarded-For")).map(_.split(',').head.trim).orElse(Option(req.getRemoteAddr))
-        try route(req.getMethod, path, body, q, Option(req.getHeader("X-Admin-Token")), raw, h => Option(req.getHeader(h)), remote)
+        // a tenant's routes run with row-level security held to that tenant
+        def go() = route(req.getMethod, path, body, q, Option(req.getHeader("X-Admin-Token")), raw, h => Option(req.getHeader(h)), remote)
+        try (path match
+          case "api" :: "t" :: t :: _ => i2c.agents.Db.withTenant(t)(go())
+          case _ => go())
         catch
           case e: HttpError => (e.status, write(ApiError(e.code, e.message)))
           case e: ToolError => (409, write(ApiError(e.code, e.message)))
@@ -356,9 +428,13 @@ object Api:
             e.printStackTrace()
             (500, write(ApiError("internal_error", String.valueOf(e.getMessage))))
       resp.setStatus(status)
-      resp.setContentType("application/json; charset=utf-8")
+      resp.setContentType(if path.take(2) == List("api", "scim") then "application/scim+json; charset=utf-8" else "application/json; charset=utf-8")
       resp.setHeader("Cache-Control", "no-store")
-      resp.getOutputStream.write(json.getBytes(UTF_8))
+      resp.setHeader("X-Content-Type-Options", "nosniff")
+      resp.setHeader("X-Frame-Options", "DENY")
+      resp.setHeader("Referrer-Policy", "no-referrer")
+      resp.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+      if status != 204 then resp.getOutputStream.write(json.getBytes(UTF_8))
 
   def main(args: Array[String]): Unit =
     val _ = Access.directory
@@ -368,8 +444,10 @@ object Api:
     ctx.setContextPath("/")
     ctx.addServlet(ServletHolder(Servlet()), "/*")
     server.setHandler(ctx)
+    i2c.agents.Platform.migrate()
     server.start()
     IntakeApi.start()
     i2c.agents.PaymentRequests.migrate()
+    Background.start()
     println(s"I2C API on :$port (data ${Config.dataDir}, gateway ${Config.gatewayUrl})")
     server.join()

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { I2C } from "@/lib/api";
 import { ActionLog, Badge, ErrorNote, Money, useAction } from "@/components/ui";
 import { useWorkspace } from "@/components/workspace";
@@ -21,7 +21,8 @@ const tone = { available: "good", needs_review: "warn", needs_license: "warn", p
 
 export default function Routes() {
   const { tenant } = useParams();
-  const [form, setForm] = useState(blank);
+  const direction=usePathname().endsWith("/collection-routes")?"collect":"pay";
+  const [form, setForm] = useState({...blank,direction});
   const [answer, setAnswer] = useState(null);
   const act = useAction();
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -30,7 +31,7 @@ export default function Routes() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>Routes</h1>
+          <h1>{direction==="pay"?"Vendor routes":"Collection routes"}</h1>
           <p className="muted">
             Which ways can a payment legally move between two countries? Every sanctions regime that applies (by each party's country and by the
             currency) is checked, the counterparty and its bank are screened, and each rail is shown as available, needing a compliance review,
@@ -41,7 +42,7 @@ export default function Routes() {
       </div>
       <div className="chips">
         <span className="muted small">Examples:</span>
-        {examples.map((x) => (
+        {examples.filter(x=>x.direction===direction).map((x) => (
           <button key={x.label} className="secondary small" onClick={() => { const f = { ...blank, ...x }; setForm(f); check(f); }}>{x.label}</button>
         ))}
       </div>
@@ -51,9 +52,6 @@ export default function Routes() {
           <label>To (payee's country) <input value={form.toCountry} onChange={set("toCountry")} placeholder="RU" maxLength={2} required /></label>
           <label>Currency <input value={form.currency} onChange={set("currency")} placeholder="USD" maxLength={3} required /></label>
           <label>Amount <input value={form.amount} onChange={set("amount")} placeholder="5,000.00" required /></label>
-          <label>Direction
-            <select value={form.direction} onChange={set("direction")}><option value="pay">We pay (AP)</option><option value="collect">We collect (AR)</option></select>
-          </label>
           <label>Counterparty name <input value={form.counterpartyName} onChange={set("counterpartyName")} placeholder="to screen" /></label>
           <label>Counterparty bank BIC <input value={form.counterpartyBankId} onChange={set("counterpartyBankId")} placeholder="to screen" /></label>
           <label>Region <input value={form.counterpartyRegion} onChange={set("counterpartyRegion")} placeholder="crimea, donetsk ..." /></label>
@@ -64,7 +62,7 @@ export default function Routes() {
       </form>
       <ErrorNote error={act.error} />
       {answer ? <Answer a={answer} /> : null}
-      <ClearVendor tenant={tenant} />
+      {direction==="pay" && <ClearVendor tenant={tenant} />}
     </div>
   );
 }

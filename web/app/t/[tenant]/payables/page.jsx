@@ -1,5 +1,7 @@
 "use client";
 
+import Original from "@/components/original";
+
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useWorkspace } from "@/components/workspace";
@@ -103,12 +105,12 @@ export default function Payables() {
           </div>
           <table className="compact">
             <thead>
-              <tr><th>Payment</th><th>Vendor</th><th>Rail</th><th className="n">Amount</th><th className="n">TDS</th><th>Status</th><th>Bank ref</th><th></th></tr>
+              <tr><th>Payment</th><th>File</th><th>Vendor</th><th>Rail</th><th className="n">Amount</th><th className="n">TDS</th><th>Status</th><th>Bank ref</th><th></th></tr>
             </thead>
             <tbody>
               {r.payments.map((p) => (
                 <tr key={p.paymentId}>
-                  <td className="mono">{p.paymentId}</td>
+                  <td className="mono">{p.paymentId}</td><td><Original kind="payments" id={p.paymentId} /></td>
                   <td>{p.vendorName}</td>
                   <td>{p.rail}</td>
                   <td className="n"><Money cents={p.amountCents} currency={p.currency} /></td>
@@ -127,12 +129,12 @@ export default function Payables() {
       {bills.data ? (
         <table>
           <thead>
-            <tr><th>Bill</th><th>Vendor</th><th>Vendor’s number</th><th>Due</th><th className="n">Gross</th><th className="n">Open</th><th>Status</th></tr>
+            <tr><th>Bill</th><th>File</th><th>Vendor</th><th>Vendor’s number</th><th>Due</th><th className="n">Gross</th><th className="n">Open</th><th>Status</th></tr>
           </thead>
           <tbody>
             {bills.data.map((b) => (
               <tr key={b.billId}>
-                <td className="mono">{b.billId}</td>
+                <td className="mono">{b.billId}</td><td><Original kind="bills" id={b.billId} /></td>
                 <td>{b.vendorName}{!b.bankVerified ? <div className="note-inline bad">bank details not verified</div> : null}</td>
                 <td>{b.vendorBillNo}</td>
                 <td>{b.dueDate}</td>

@@ -1,11 +1,15 @@
 # I2C agents: AR + AP prototype, multi-tenant, any bank format
 
+See the [T1 architecture revision and isolated preview](docs/TOGAF-T1.md) for the follow-up controls and deployment instructions.
+
 A working slice of the invoice-to-cash architecture, extended to accounts payable. Two tenants share one deployment:
 
 - **acme-us**, a US seller paid by ACH lockbox (BAI2 + EDI 820).
 - **acme-in**, an Indian seller paid over NEFT, RTGS, IMPS, UPI and SWIFT. It pays its own vendors the same ways.
 - **synth-in** (optional, `agent synth`): a generated Indian distributor with 2,000 customers, 24 months of history,
   about 98,000 invoices and 1,500 receipts in four bank files, for testing at volume.
+
+**Paid access** requires a current payment period for each module. A fresh install, an upgrade without imported payments and a demo sign-in all start without module access. See [billing setup](#paid-access) before starting a workspace.
 
 New companies are set up from the console (**Onboard a company**) or the API.
 
@@ -136,6 +140,23 @@ The browser uses a 12-hour opaque HttpOnly session held by one Next.js process. 
 
 Only the web port is published, bound to loopback. Keep Docker access, internal services and the direct agent CLI restricted to trusted infrastructure operators. They have database access outside the console role checks. Platform administration uses a separate optional `I2C_ADMIN_TOKEN`. Bank callbacks continue using signed webhooks.
 
+### OAuth / OIDC single sign-on
+
+You can enable generic OIDC / OAuth 2.0 (Authorization Code + PKCE `S256`) for Google, Microsoft Entra ID, Okta, Auth0, or Keycloak. It runs alongside `I2C_KEY` / `I2C_USERS` so the CLI, API, and local logins keep working (or alone without workspace keys). The Next.js server completes the OAuth redirect flow, and the Scala API cryptographically verifies every JWT (`RS256` or `ES256`, issuer, audience, expiry, JWKS) and enforces an explicit allowlist (default deny).
+
+Register `<your-origin>/api/auth/callback` (e.g. `http://localhost:3000/api/auth/callback`) as a redirect URI with your identity provider, then set:
+
+```dotenv
+I2C_OIDC_ISSUER=https://accounts.google.com
+I2C_OIDC_CLIENT_ID=<your-client-id>
+I2C_OIDC_CLIENT_SECRET=<your-client-secret>
+I2C_OIDC_USERS='[{"email":"anita@firm.com","role":"manager","companies":["*"],"name":"Anita"},{"domain":"firm.com","group":"i2c-approvers","role":"approver","companies":["north"]},{"domain":"firm.com","role":"viewer","companies":["north"]}]'
+```
+
+Each rule in `I2C_OIDC_USERS` requires `role` (`manager`, `operator`, `approver`, `treasury`, `viewer`), `companies` (`["*"]` or company IDs), and at least one matcher: `sub`, `email`, `domain`, or `group` (combined with AND when multiple matchers appear on one rule). When multiple rules match, the most specific wins (`sub` > `email` > `domain` + `group` > `group` > `domain`). Email and domain rules require `email_verified: true` unless `I2C_OIDC_REQUIRE_EMAIL_VERIFIED=false` (useful for Entra ID tokens that omit it).
+
+Optional settings: `I2C_OIDC_AUDIENCE` (defaults to `I2C_OIDC_CLIENT_ID`), `I2C_OIDC_JWKS_URL` (overrides discovery), `I2C_OIDC_GROUPS_CLAIM` (default `groups`), `I2C_OIDC_REDIRECT_URI` (recommended behind a reverse proxy), `I2C_OIDC_SCOPES` (default `openid profile email`; add `offline_access` to enable silent token refresh), `I2C_OIDC_LABEL` (button label, auto-inferred for Google/Microsoft/Okta/Auth0), `I2C_ALLOW_KEY_LOGIN=false` (disable workspace-key form in the browser while keeping Bearer keys for CLI/API), and `I2C_OIDC_ALLOW_INSECURE=true` (local non-HTTPS test IdPs only).
+
 **Upgrading an existing installation**. Keep the existing project name, database password and database volume. Back up PostgreSQL first. Set `I2C_DATA_DIR=./data` to retain the original file location, or move files to a dedicated directory before startup. New projects default to `./data/<project>/`. Never point two deployments at the same directory. The examples below use paths relative to the workspace data root.
 
 ## Payment requests, settlement and cross-border routes
@@ -188,6 +209,9 @@ docker compose --profile demo up -d --build
 open http://localhost:3000
 ```
 
+Because `I2C_DEMO=true` and the address is localhost, the sign-in page shows **Sign in to demo**, which signs you in with
+`I2C_KEY` without typing it. The button never appears in a workspace without `I2C_DEMO=true` or on any other hostname.
+
 ### The console
 
 | Page | What you can do |
@@ -212,21 +236,58 @@ instead of breaking a page. React receives plain JavaScript objects and Promises
 `scala/web-client/src/main/scala/i2c/web/Client.scala`). Money formatting (lakh and crore for rupees) runs in
 the same Scala code on the server and in the browser.
 
+### Receivables and payables
+
+Choose a purchased module on the company card. A firm paying for both can switch without changing session. Each has its own overview, attention queue and funding options. User roles still govern operations within a purchased module. Bank files, identity and workspace settings are shared.
+
+### Paid access
+
+One deployment and database represent one subscribing workspace including all of its client companies. Use a distinct database and billing secret per subscriber. The checkout links and payments are independent for AR and AP. The practice fee workflow uses AR. An Owner or individual workspace key cannot grant a subscription.
+
+1. Configure optional hosted checkout links in `I2C_AR_CHECKOUT_URL` and `I2C_AP_CHECKOUT_URL`. Configure a random dedicated `I2C_BILLING_TOKEN` of at least 32 characters on the backend and billing adapter. Keep it out of web configuration.
+2. The adapter must verify the provider event, amount, currency, customer, workspace and purchased item. After settlement, post one JSON line per paid product to the private API at `POST /api/billing/settled` with the secret in `X-Billing-Token`. Browser checkout redirects have no authority. The repository does not implement payment capture or a provider-specific adapter.
+3. The payload shape is `{"product":"ar","reference":"payment-line-id","start":"2027-01-01T00:00:00Z","end":"2027-02-01T00:00:00Z"}`. Use `ar` or `ap`, whole-second timestamps, inclusive start and exclusive end. Use a new reference per renewal. Replaying the original line is idempotent. Send the same line to `POST /api/billing/refunded` to revoke it. A refunded line stays revoked even on replay. Other paid periods continue independently.
+4. Before upgrading a paid workspace, reconcile existing purchases and load their verified periods before opening traffic. Run `bash tests/workspace.sh` against its disposable database for a local test without charging anyone.
+
+
+In practice edition, **Fees and collections → Follow up** provides email drafts, WhatsApp, manual recordings and optional personal voice previews for overdue fee bills. Confirm the client’s WhatsApp permission first. Copying a draft does not advance the tone. Use **I sent it** after sending. The first reminder is gentle even for old bills. Subsequent reminders depend on confirmed contacts and days late. An open promise or a send within 24 hours pauses reminders. Practice staff retain their practice permissions.
+
 ### Collections and AP replies
 
 Open **Collections** in a company. The dashboard shows outstanding invoices and customer credit bands. Filter by AP response or overdue status, or use **Paid history** to review past conversations. The KPIs cover the whole company, independent of filters. Payment timing uses the recorded paid date against the invoice due date for three consecutive 30-day periods. Outreach counts reminders created in the same 90 days with a sender confirmation, provider acceptance or AP response.
 
 1. Select **Review & contact** and inspect the invoice history. Under **Next order risk**, enter a proposed amount in company currency. The existing credit engine evaluates the order without placing it. Missed commitments and unresolved disputes appear separately for human review. Unverified AP replies never change automatic credit decisions.
 2. Individual owners and enterprise operators can edit the customer’s AP contact. Saving it closes pending links for that customer. Save an international number and confirm permission before using WhatsApp.
-3. Choose **Contact AP**, review the suggested English or Hinglish wording, then prepare a reminder. Email can open your mail app. WhatsApp opens a prepared chat. For voice, record and preview up to one minute locally, then choose WhatsApp on the device share sheet or attach the downloaded recording. Verify the recipient and include the private link. Mark external sends manually with **I sent it**.
+3. Choose **Contact AP**, review the suggested English, Hindi or Hinglish wording, then prepare a reminder. Email can open your mail app. WhatsApp opens a prepared chat. For voice, record and preview up to one minute locally, then choose WhatsApp on the device share sheet or attach the downloaded recording. Verify the recipient and include the private link. Mark external sends manually with **I sent it**.
 4. AP can use the private link once within 14 days to propose a payment date, provide a payment reference or report a dispute. Anyone holding it can view the issuer, invoice identifier, due date and balance. No login is required. A reply closes other outstanding links for that invoice. The API checks the current amount, currency and due date. Reconcile payments through the normal bank workflow.
 5. Refresh contact history to see the reply. Disabling a link prevents further responses. A sent message cannot be recalled.
 
 Set `I2C_PUBLIC_URL` to the externally reachable HTTPS console origin for your workspace. A localhost link is only useful on that computer. For optional direct email via [Resend](https://resend.com/docs/api-reference/emails/send-email), also set `RESEND_API_KEY` and `I2C_EMAIL_FROM` on the API to a valid sending identity. Recreate the API after configuration. Direct sending requires confirmation and uses the saved contact. All companies in the workspace share that sender. Provider acceptance does not confirm delivery. Check the provider before retrying an unknown or stalled submission. No automatic campaigns or background WhatsApp sends run.
 
-### AR marketplace
+The collections board suggests five tones, from friendly to firm. You can choose a softer preset. Confirmed sends, provider acceptance and AP replies count once per reminder. Age limits escalation. A partial payment since the last contact softens the next reminder. Promises and recent contacts pause outreach. Disputes, reported payments, repeated missed promises, five contacts or 30 days overdue require review. Individual owners can review their own invoices. Review expires after 24 hours or a change in balance or contact history.
 
-Open a company and choose **AR marketplace**. All listings, quotes and service shortlists belong to that company.
+### Optional personal voice
+
+Open **My voice**, record or upload 6–10 seconds of your own clear speech, listen and consent. Longer recordings use only the first ten seconds. A company and account specific encrypted clip conditions an offline model. Enrollment uses self-attestation. Give each person a distinct login. Delete the profile before rotating the account key or the worker secret used for password and OIDC profiles. Deletion cannot recall files already shared.
+
+On an Apple Silicon host with uv, run from the repository root. Download public weights once. Keep the same dedicated secret in the worker and API environments, outside source control.
+
+```sh
+export I2C_VOICE_MODELS=data/voice-models
+uv venv --python 3.11 "$I2C_VOICE_MODELS/.venv"
+source "$I2C_VOICE_MODELS/.venv/bin/activate"
+uv pip install -r voice/requirements.txt
+hf download mlx-community/chatterbox-multilingual-v3 --local-dir "$I2C_VOICE_MODELS/model"
+hf download mlx-community/S3TokenizerV2 model.safetensors --local-dir "$I2C_VOICE_MODELS/tokenizer"
+export I2C_VOICE_TOKEN="$(openssl rand -hex 32)"
+python voice/worker.py
+```
+
+The worker listens on loopback port 18918. A native API defaults to loopback. Docker Compose uses host.docker.internal and requires host connectivity. Restart the API with the matching token. The configured flag checks settings only. Use **Preview in my voice** to test connectivity. Generated audio uses a fixed reminder script with a separate editable invoice message. Review the audio, disclose the AI voice and verify the WhatsApp recipient. Device sharing or download transfers an audio file. WhatsApp controls how the attachment appears.
+
+### Funding marketplaces
+
+Open **AR marketplace** under receivables for invoice purchases and services. Open **AP financing** under payables for supplier funding and refinancing. All listings, quotes and service shortlists belong to that company.
 
 | Window | Eligible balance | Quote |
 |---|---|---|
@@ -439,6 +500,54 @@ demo tenants again (do this before `evaluate` if you want the gold-set numbers f
 Without credentials, each case gets a template explanation. To have Claude write them, set `ANTHROPIC_API_KEY`
 before `docker compose run`. The model only explains. Matching, thresholds and posting are deterministic code.
 
+## Trust layer, roles and integrations (TOGAF build)
+
+Everything from the Dec 18 TOGAF ADM requirements, built on this stack (Scala, Rust, Postgres, Next.js in plain JS).
+
+**Sign-in.** Set `I2C_AUTH=password` for named accounts with ten roles (cash analyst, deductions analyst, collector,
+credit manager, billing specialist, AR manager, controller, AI engineer, platform admin, owner; partner and accounts
+executive for practice firms). Passwords are hashed, five failures lock the account, and no one approves their own
+request or changes their own role. Single sign-on for these named accounts (separate from the `I2C_OIDC_*` sign-in for
+key workspaces described above): set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, the client secret
+(`OIDC_CLIENT_SECRET` or the secret `oidc.client-secret`) and `OIDC_ROLE_MAP` (for example
+`{"i2c-cash":"cash_analyst","i2c-owners":"owner"}`); the console then shows "Sign in with SSO" (PKCE, nonce, JWKS
+signature checks). A person needs exactly one mapped role. SCIM 2.0 provisioning is at `/api/scim/v2` once
+`SCIM_TOKEN` (32+ characters) or the secret `scim.token` is set; deactivating a user ends their sessions.
+
+**Controls** (Controls screen): autonomy ladder per module (off, shadow, suggest, auto under limits), kill switches,
+period-end freeze, thresholds changed only by maker-checker, a hash-chained audit log (`agents audit verify`), the
+release gate (Wilson lower bound on the gold set), and every model call metered through the model gateway with
+redaction and a per-tenant budget.
+
+**Agents**: cash exceptions (a read-only reasoner that may only call look-up tools, then a deterministic check that the
+proposal balances before a person adopts it), deductions, invoice quality, collections with reply reading, credit
+reviews with a bureau feed, cash forecast, customer memory with approval, and the practice edition (Form 26AS).
+The match ranker is a gradient-boosted model trained in Rust: `cargo run --release -- train-ranker 40000 7 160 models/ranker.json`
+from `rust/compute-mcp` (synthetic data only; test accuracy of proposals 99.3% at 90% coverage).
+
+**Isolation and secrets.** Postgres row-level security: every table with a `tenant_id` has a policy, and the API
+switches to the `i2c_app` role with the request's tenant (`agents rls check` lists anything uncovered). Credentials
+live in the secrets store, AES-256-GCM with keys from `I2C_MASTER_KEYS` (`v1:<base64 32 bytes>`, comma-separated
+for rotation, `agents secrets rotate`). A connector refuses settings that look like a credential.
+
+**Connectors** (Integrations screen, `agents connectors put|run|list`): `bank_sftp` (pinned host key, `.part` then
+rename), `bank_api` (OAuth2 client credentials), `sap_journal` (JournalEntryBulkCreateRequest SOAP), `whatsapp`
+(Cloud API), `email` (Resend), `credit_bureau` (CSV). Each runs in `sandbox` mode against folders under
+`DATA_DIR/sandbox` and `DATA_DIR/outbox` until you switch it to `live` with real credentials. Signed outbound
+webhooks with retries and replay are on the same screen.
+
+**Observability.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` and the JVM services start with the OpenTelemetry Java agent;
+model calls carry GenAI span attributes (never prompts). `docker compose --profile observability up -d jaeger`
+gives a local Jaeger at http://localhost:16686.
+
+**Backup.** `BACKUP_PASSPHRASE=… scripts/backup.sh` writes an encrypted dump plus files with a checksum manifest
+(the master key is never in it); `scripts/restore.sh` checks the manifest first and refuses the live database unless
+`RESTORE_INTO_LIVE=yes`; `scripts/restore-test.sh` restores into a scratch database and compares every table and the
+audit chain.
+
+**CI** (`.github/workflows/ci.yml`): Rust and Scala tests, the end-to-end run (`scripts/services.sh`,
+`scripts/e2e.sh`, `scripts/smoke.sh` with 40 role checks), the restore test, and the console build.
+
 ## Guardrails
 
 - **Tenant isolation.** Every agent run carries `X-Tenant-Id`. The gateway refuses a call that names another tenant
@@ -494,6 +603,7 @@ This is how the suites above were run end to end.
 
 ## Not built yet
 
-SSO, self-service enterprise user management, editing the gateway policy from the admin console, live connections to real banks and providers (processor webhooks are built; merchant accounts with each processor are not), a full sanctions list feed (OFAC SDN, EU, UK, UN) for screening (SFTP pull, bank API polling, each provider's onboarding; webhooks and the inbox are built), the case MCP server, the collections,
-deductions and invoice-quality agents, the orchestrator and event bus, IRP submission of the e-invoice JSON.
-Churn and credit weights are hand-set and tested on synthetic data only. Onboarding has no Tally or Zoho connector yet (CSV export only).
+Live connections need each provider's account: your identity provider's client, bank SFTP or API onboarding, the SAP
+communication user, WhatsApp Business and Resend keys, a credit bureau contract. All of them run in sandbox mode today.
+Also not built: a full sanctions list feed (OFAC SDN, EU, UK, UN), IRP submission of the e-invoice JSON, and Tally or
+Zoho connectors for onboarding. Churn, credit and ranker models are trained on synthetic data only.

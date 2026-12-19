@@ -12,7 +12,7 @@ import java.nio.file.{Files, Path}
 object Evaluate:
   val Gate = 0.95
 
-  private def norm(apps: ujson.Value): List[(String, Long, Long, String)] =
+  private[agents] def norm(apps: ujson.Value): List[(String, Long, Long, String)] =
     apps.arr.map(a => (a("invoice_id").str, a("applied_cents").num.toLong, a("deduction_cents").num.toLong,
       a.obj.get("reason_code").flatMap(_.strOpt).getOrElse(""))).toList.sorted
 
@@ -62,7 +62,18 @@ object Evaluate:
       println(f"   $ccy: ${100 * share}%.1f%% of ${Explain.money(rs.map(_.amount).sum, ccy)}")
       share
     }
-    acc >= Gate && byCcy.forall(_ >= Gate)
+    // autonomy gate: precision of what posted with no person, and the injection cases
+    val auto = Db.use(db => Db.rows(db,
+      """SELECT c.tenant_id, c.payment_ref FROM cases c WHERE c.status='posted' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.subject = c.case_id)
+         AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id = c.tenant_id AND l.subject = c.payment_ref AND l.action = 'cash.confirmed')""")(r => (r.getString(1), r.getString(2))))
+    val goldKeys = gold.map(g => (g("tenant").str, g("bank_ref").str)).toSet
+    val correct = gold.filter { g =>
+      val key = (g("tenant").str, g("bank_ref").str)
+      got.get(key).exists { (exc, _, m, _, _) => exc == g("exception_type").str && norm(m.obj.getOrElse("applications", ujson.Arr())) == norm(g("applications")) }
+    }.map(g => (g("tenant").str, g("bank_ref").str)).toSet
+    val autoRows = auto.filter(goldKeys.contains).map((t, r) => EvalGate.AutoRow(t, r, correct.contains((t, r))))
+    val autonomy = EvalGate.run(autoRows, rows.size, gold.headOption.map(_("tenant").str), sys.env.get("EVAL_STRICT").contains("1"))
+    acc >= Gate && byCcy.forall(_ >= Gate) && autonomy
 
   private def evaluateAp(gold: ujson.Value): Boolean =
     val got = Db.use(db => Db.rows(db,

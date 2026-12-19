@@ -17,19 +17,35 @@ object CashApp:
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?, now())
          ON CONFLICT (tenant_id, payment_ref) DO UPDATE SET run_id = EXCLUDED.run_id, status = EXCLUDED.status,
            exception_type = EXCLUDED.exception_type, confidence = EXCLUDED.confidence, match = EXCLUDED.match,
-           customer_id = EXCLUDED.customer_id, explanation = EXCLUDED.explanation, updated_at = now()""",
+           customer_id = EXCLUDED.customer_id, explanation = EXCLUDED.explanation, updated_at = now()
+         WHERE cases.status <> 'posted' OR EXCLUDED.status = 'posted'""",  // a posted case is final: a concurrent run (inbox watcher and a manual run) cannot reopen it
       c("case_id").str, tenant, c("run_id").str, c("payment_ref").str, c.obj.get("customer_id").flatMap(_.strOpt), c("currency").str,
       c("amount_cents").num.toLong, c.obj.get("rail").flatMap(_.strOpt), c.obj.get("source_format").flatMap(_.strOpt), c("status").str,
       c("exception_type").str, c("confidence").num, c("match").render(), c("explanation").str, c.obj.get("detected_via").flatMap(_.strOpt))
+    Platform.migrate()
+    Db.exec(db, "UPDATE cases SET controls = coalesce(?::jsonb, controls), sampled = (sampled OR ?), autonomy = coalesce(?, autonomy), memory_read = coalesce(?::jsonb, memory_read) WHERE tenant_id=? AND payment_ref=? AND (status <> 'posted' OR ? = 'posted')",
+      c.obj.get("controls").map(_.render()).orNull, c.obj.get("sampled").exists(_.boolOpt.contains(true)),
+      c.obj.get("controls").flatMap(_.obj.get("autonomy")).flatMap(_.strOpt).orNull,
+      c.obj.get("memory_read").map(_.render()).orNull, tenant, c("payment_ref").str, c("status").str)
+    // on-account cash is tracked until it is re-applied or refunded
+    val unapplied = c("match").obj.get("unapplied_cents").map(_.num.toLong).getOrElse(0L)
+    if c("status").str == "posted" && unapplied > 0 then
+      Db.exec(db, "INSERT INTO on_account(tenant_id, payment_ref, customer_id, currency, amount_cents, kind, by_whom) SELECT ?,?,?,?,?,'held','agent:cash-application' WHERE NOT EXISTS (SELECT 1 FROM on_account WHERE tenant_id=? AND payment_ref=? AND kind='held')",
+        tenant, c("payment_ref").str, c.obj.get("customer_id").flatMap(_.strOpt), c("currency").str, unapplied, tenant, c("payment_ref").str)
+    if c("status").str == "posted" then
+      Outbox.emitIn(db, tenant, "cash.posted", c("payment_ref").str, ujson.Obj("payment_ref" -> c("payment_ref"), "customer_id" -> c.obj.getOrElse("customer_id", ujson.Null),
+        "currency" -> c("currency"), "amount_cents" -> c("amount_cents"), "unapplied_cents" -> unapplied,
+        "applications" -> c("match").obj.getOrElse("applications", ujson.Arr())), Some(s"cash.posted:$tenant:${c("payment_ref").str}"))
   }
 
   /** Dry-run first, then post. Returns the resulting case status. */
-  def post(mcp: Mcp, tenant: String, c: ujson.Obj, approvalToken: Option[String] = None): String =
+  def post(mcp: Mcp, tenant: String, c: ujson.Obj, approvalToken: Option[String] = None, dryRunOnly: Boolean = false): String =
     val m = c("match")
     val args = ujson.Obj("tenant_id" -> tenant, "payment_ref" -> c("payment_ref").str, "idempotency_key" -> s"cashapp:$tenant:${c("payment_ref").str}",
       "currency" -> c("currency").str, "total_cents" -> (c("amount_cents").num.toLong - m("unapplied_cents").num.toLong),
       "applications" -> m("applications"), "dry_run" -> true)
     mcp.call("erp-ar", "post_application", args) // validates against live balances, writes nothing
+    if dryRunOnly then return "valid"
     approvalToken.foreach(t => args("approval_token") = t)
     args("dry_run") = false
     try
@@ -61,12 +77,13 @@ object CashApp:
           "deduction_total_cents" -> 0, "confidence" -> 0.0,
           "notes" -> ujson.Arr(s"no customer matches this payer (${Seq(opt("counterparty_name"), opt("vpa"), opt("virtual_account"), opt("counterparty_account")).flatten.mkString(", ")})"))
         val c = base ++ ujson.Obj("customer_id" -> ujson.Null, "exception_type" -> "unknown_payer", "confidence" -> 0.0, "match" -> m, "status" -> "needs_review")
-        c("explanation") = Explain.explain(c)
+        c("explanation") = Explain.explain(c, tenant)
         c
       case Some(cust) =>
         // 2. Remittance: EDI 820, or structured remittance inside the bank message.
         val rem = mcp.call("bank-remittance", "get_remittance", ujson.Obj("tenant_id" -> tenant, "bank_ref" -> ref))
-        val lines = if rem("found").bool then rem("remittance")("lines") else ujson.Arr()
+        // remittance read from a PDF or an email (field-checked) stands in when the bank message carries none
+        val lines = if rem("found").bool then rem("remittance")("lines") else Extraction.linesFor(tenant, cust, ccy, amount, ref)
         val open = mcp.call("erp-ar", "get_open_items", ujson.Obj("tenant_id" -> tenant, "customer_id" -> cust))
         val rates = tdsFromPayer.getOrElse(open("tds_rates_bps"))
         // 3. Deterministic match in Rust: references in the narration, TDS, bank charges, transpositions.
@@ -78,22 +95,42 @@ object CashApp:
             "charges_cents" -> item.obj.get("charges_cents").map(_.num.toLong).getOrElse(0L), "tds_rates_bps" -> rates)))
         val c = base ++ ujson.Obj("customer_id" -> cust, "exception_type" -> m("exception_type").str, "confidence" -> m("confidence").num,
           "match" -> m, "status" -> "needs_review")
-        // 4. Code disposes: only high-confidence, well-understood outcomes are posted without a person, and only while
-        //    the tenant's auto mode is on. With auto mode off the match is kept as a suggestion for a person to confirm.
-        val postable = Config.autoPostTypes.contains(m("exception_type").str) && m("confidence").num >= settings.minConfidence
-        c("decision") = ujson.Obj("auto_post" -> settings.autoPost, "threshold" -> settings.minConfidence, "postable_type" -> Config.autoPostTypes.contains(m("exception_type").str),
-          "above_threshold" -> (m("confidence").num >= settings.minConfidence))
-        if postable && !settings.autoPost then
-          c("status") = "suggested"
-          m("notes").arr += ujson.Str(f"auto mode is off: the match (confidence ${m("confidence").num}%.2f) waits for a person to confirm")
-        else if postable then
-          try c("status") = post(mcp, tenant, c)
-          catch case e: ToolError =>
-            c("status") = "needs_review"
-            m("notes").arr += ujson.Str(s"posting refused: ${e.code}")
-        else if Config.autoPostTypes.contains(m("exception_type").str) then
-          m("notes").arr += ujson.Str(f"confidence ${m("confidence").num}%.2f is below the threshold ${settings.minConfidence}%.2f")
-        c("explanation") = Explain.explain(c)
+        // 4. Code disposes: the trust layer runs its seven controls on the proposal. Only when all pass, and the
+        //    autonomy rung for cash application allows it, does the payment post without a person.
+        val policy0 = Policy.get(tenant)
+        val facts = Memory.approved(tenant, cust)
+        val policy = if facts.exists(f => f.key == "strategic_account" && f.value == "true") then
+          ujson.Obj.from(policy0.value ++ Seq("strategic_accounts" -> ujson.Arr.from(policy0("strategic_accounts").arr :+ ujson.Str(cust)))) else policy0
+        val outcome = Trust.evaluate(tenant, policy, settings, cust, item, m, open("items").arr.toSeq, lines.arr.toSeq, Trust.history(tenant, cust, ccy))
+        c("controls") = outcome.json
+        c("memory_read") = ujson.Arr.from(facts.map(f => ujson.Obj("id" -> f.id, "key" -> f.key, "version" -> f.version)))
+        c("decision") = ujson.Obj("auto_post" -> settings.autoPost, "threshold" -> Policy.threshold(policy, m("exception_type").str).max(settings.minConfidence),
+          "autonomy" -> outcome.autonomy, "action" -> outcome.action, "failed" -> ujson.Arr.from(outcome.controls.filterNot(_.passed).map(x => ujson.Str(x.name))))
+        outcome.action match
+          case "post" =>
+            try
+              c("status") = post(mcp, tenant, c)
+              if outcome.sampled then c("sampled") = true
+            catch case e: ToolError =>
+              c("status") = "needs_review"
+              m("notes").arr += ujson.Str(s"posting refused: ${e.code}")
+          case "hold" =>
+            // every control passed but the amount is material: a named approver signs, then `cash resume` posts it
+            try
+              post(mcp, tenant, c, dryRunOnly = true)
+              c("status") = "awaiting_approval"
+            catch case e: ToolError =>
+              c("status") = "needs_review"
+              m("notes").arr += ujson.Str(s"posting refused: ${e.code}")
+          case "suggest" =>
+            c("status") = "suggested"
+            outcome.controls.filterNot(_.passed).foreach(x => m("notes").arr += ujson.Str(s"${x.name}: ${x.detail}"))
+          case "shadow" =>
+            c("status") = "shadow"
+            m("notes").arr += ujson.Str("shadow mode: the proposal is recorded and nothing posts; a person works the payment as before")
+          case _ =>
+            outcome.controls.filterNot(_.passed).foreach(x => m("notes").arr += ujson.Str(s"${x.name}: ${x.detail}"))
+        c("explanation") = Explain.explain(c, tenant)
         c
 
   extension (o: ujson.Obj) def ++(other: ujson.Obj): ujson.Obj = ujson.Obj.from(o.value ++ other.value)
@@ -154,11 +191,14 @@ object CashApp:
       case "posted" => "cash.posted"
       case "awaiting_approval" => "cash.held_for_approval"
       case "suggested" => "cash.suggested"
+      case "shadow" => "cash.shadow"
       case _ => "cash.needs_review"
     Audit.log(tenant, s"agent:$agentId", action, c("payment_ref").str, ujson.Obj(
       "case_id" -> c("case_id"), "run_id" -> c("run_id"), "channel" -> channel, "customer_id" -> c.obj.getOrElse("customer_id", ujson.Null),
       "amount_cents" -> c("amount_cents"), "currency" -> c("currency"), "exception_type" -> c("exception_type"), "confidence" -> c("confidence"),
       "decision" -> c.obj.getOrElse("decision", ujson.Null),
+      "controls" -> c.obj.getOrElse("controls", ujson.Null),
+      "memory_read" -> c.obj.getOrElse("memory_read", ujson.Arr()),
       "applications" -> ujson.Arr.from(m.obj.get("applications").map(_.arr.toList).getOrElse(Nil).map(a =>
         ujson.Obj("invoice_id" -> a("invoice_id"), "applied_cents" -> a.obj.getOrElse("applied_cents", ujson.Null)))),
       "notes" -> m.obj.getOrElse("notes", ujson.Arr())))
@@ -177,7 +217,7 @@ object CashApp:
     if c("match")("applications").arr.isEmpty then sys.error(s"$caseId has nothing to apply")
     val mcp = Mcp(agentId, c("run_id").str, tenant)
     c("status") = post(mcp, tenant, c)
-    c("explanation") = Explain.explain(c)
+    c("explanation") = Explain.explain(c, tenant)
     c("detected_via") = ujson.Null
     saveCase(tenant, c)
     Audit.log(tenant, person, "cash.confirmed", c("payment_ref").str, ujson.Obj("case_id" -> caseId, "result" -> c("status"),
@@ -211,7 +251,7 @@ object CashApp:
       val token = c.value.remove("token").get.str
       c("exception_type") = c("match")("exception_type"); c("confidence") = c("match")("confidence")
       c("status") = post(mcp, tenant, c, Some(token))
-      c("explanation") = Explain.explain(c)
+      c("explanation") = Explain.explain(c, tenant)
       saveCase(tenant, c)
       Audit.log(tenant, s"agent:$agentId", if c("status").str == "posted" then "cash.posted_after_approval" else "cash.resume_failed", c("payment_ref").str,
         ujson.Obj("case_id" -> c("case_id"), "result" -> c("status")))

@@ -94,7 +94,7 @@ export function VoiceProfile({tenant}) {
   </>;
 }
 
-export function Clone({tenant,language,level,invoice="",phone,text}) {
+export function Clone({tenant,language,level,invoice="",phone,text,shareable=!!invoice}) {
   const act=useAction();
   const [audio,setAudio]=useState(null);
   const [error,setError]=useState("");
@@ -109,13 +109,13 @@ export function Clone({tenant,language,level,invoice="",phone,text}) {
     {audio && <>
       <p><strong>AI voice preview</strong> · {audio.script}</p>
       <div className="row"><audio controls src={"data:audio/wav;base64,"+audio.wav}/>
-        {invoice && <a download="AI-reminder.wav" href={"data:audio/wav;base64,"+audio.wav}>Download audio</a>}
-        {invoice && navigator.canShare?.({files:[audio.file]}) && <button onClick={async()=>{
+        {shareable && <a download="AI-reminder.wav" href={"data:audio/wav;base64,"+audio.wav}>Download audio</a>}
+        {shareable && navigator.canShare?.({files:[audio.file]}) && <button onClick={async()=>{
           try {await navigator.share({files:[audio.file],text:"AI-generated voice reminder. "+text});}
           catch(e) {if(e.name!=="AbortError") setError("Download and attach the recording manually.");}
         }}>Share audio…</button>}
       </div>
-      {invoice && <p className="muted">Verify {phone} in WhatsApp and include the reply link and AI disclosure with the audio.</p>}
+      {shareable && <p className="muted">Verify {phone} in WhatsApp and include the reply link and AI disclosure with the audio.</p>}
     </>}
   </div>;
 }

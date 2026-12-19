@@ -110,6 +110,7 @@ object IntakeApi:
     if pending.add(t) then
       scheduler.schedule((() => {
         pending.remove(t)
+        Billing.current.require("ar")
         val r = Api.action(t)(CashApp.run(t, onlyNew = true, channel = channel))
         val summary = r.log.filter(l => l.startsWith("summary") || l.contains("already detected") || l.contains("auto mode"))
         if r.ok then Audit.log(t, "agent:cash-application", "detect.run", channel, ujson.Obj("summary" -> ujson.Arr.from(summary.map(ujson.Str(_)))))
@@ -118,6 +119,7 @@ object IntakeApi:
 
   // ---------- inbox watcher ----------
   private def watch(): Unit =
+    if !Billing.current.modules("ar") then return
     for t <- rows("SELECT tenant_id FROM tenants ORDER BY tenant_id")(_.getString(1)) do
       val s = rows("SELECT watch_inbox, baselined_at IS NOT NULL FROM tenant_settings WHERE tenant_id=?", t)(r => (r.getBoolean(1), r.getBoolean(2))).headOption
       s match

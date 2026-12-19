@@ -1,9 +1,11 @@
 "use client";
 
+import Original from "@/components/original";
+
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useWorkspace } from "@/components/workspace";
-import { I2C } from "@/lib/api";
+import { I2C, Target } from "@/lib/api";
 import { Badge, Drawer, ErrorNote, Kpi, Loading, Money, useAction, useLoad } from "@/components/ui";
 
 const kindLabel = {
@@ -53,13 +55,13 @@ export default function DetectedPayments() {
           ) : (
             <table>
               <thead>
-                <tr><th>Detected</th><th>Payment</th><th>Payer</th><th className="n">Amount</th><th>Rail</th><th>Seen in</th><th>Match</th><th>Status</th></tr>
+                <tr><th>Detected</th><th>Payment</th><th>File</th><th>Payer</th><th className="n">Amount</th><th>Rail</th><th>Seen in</th><th>Match</th><th>Status</th></tr>
               </thead>
               <tbody>
                 {d.payments.map((p) => (
                   <tr key={p.paymentRef} className="clickable" onClick={() => setOpen(p)}>
                     <td className="muted">{p.detectedAt}</td>
-                    <td className="mono">{p.paymentRef}</td>
+                    <td className="mono">{p.paymentRef}</td><td><Original kind="receipts" id={p.paymentRef} /></td>
                     <td>{p.customerId || p.payer || <span className="muted">unknown</span>}</td>
                     <td className="n"><Money cents={p.amountCents} currency={p.currency} /></td>
                     <td>{p.rail || "-"}</td>
@@ -111,18 +113,26 @@ export default function DetectedPayments() {
 
 function AutoModePanel({ tenant, settings, onSaved }) {
   const { name, can } = useWorkspace();
+  const controls=useLoad(()=>Target.controls(tenant),[tenant]);
   const [threshold, setThreshold] = useState(settings.minConfidence.toFixed(2));
   const act = useAction();
   useEffect(() => setThreshold(settings.minConfidence.toFixed(2)), [settings.minConfidence]);
   const save = (change) => act.run("save", () => I2C.setAutoMode(tenant, { ...change, by: name }), onSaved);
+  if(controls.error) return <ErrorNote error={controls.error}/>;
+  if(!controls.data) return <Loading/>;
+  const policy=controls.data.policy;
+  if(policy.autonomy.cash_application==="shadow") return <div className="panel">
+    <strong>Shadow mode · Posting blocked</strong>
+    <p>Review proposed matches under Workspace → Controls. Cash application leaves invoice balances unchanged.</p>
+  </div>;
   const errors = I2C.checkAutoMode({ minConfidence: threshold, by: name || "x".repeat(2) });
   return (
     <div className={`panel automode ${settings.autoPost ? "on" : "off"}`}>
       <div className="automode-row">
         <div>
-          <strong>Auto mode is {settings.autoPost ? "on" : "off"}.</strong>{" "}
+          <strong>Intake auto mode is {settings.autoPost ? "on" : "off"}.</strong>{" "}
           {settings.autoPost
-            ? `Clean matches at or above ${settings.minConfidence.toFixed(2)} confidence post by themselves; the rest wait for review.`
+            ? `Matches need at least ${settings.minConfidence.toFixed(2)} confidence, current evaluation evidence and policy approval to post automatically.`
             : "Every payment is still detected and matched, then waits for a person to confirm."}{" "}
           Payments above the approval limit always need a named approver.
           {settings.updatedBy ? <span className="muted"> Last changed by {settings.updatedBy}, {settings.updatedAt}.</span> : null}

@@ -7,8 +7,18 @@ name: i2c
 
 x-db-env: &db
   DATABASE_URL: jdbc:postgresql://postgres:5432/i2c
+  I2C_MODEL_REVISION: ${I2C_MODEL_REVISION:-}
   DB_USER: i2c
   DB_PASSWORD: "${I2C_DB_PASSWORD:-i2c}"
+
+# OpenTelemetry (optional): set OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 and add --profile observability;
+# traces at http://localhost:16686. Unset, no agent is attached.
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-otlp}
+  OTEL_LOGS_EXPORTER: none
+  OTEL_INSTRUMENTATION_JDBC_STATEMENT_SANITIZER_ENABLED: "true"
 
 x-agent: &agent
   build: ./scala
@@ -68,13 +78,13 @@ services:
   erp-ar:
     build: ./scala
     image: i2c/scala
-    environment: { SERVICE: erp-ar, <<: *db }
+    environment: { SERVICE: erp-ar, <<: [*db, *otel] }
     depends_on: { postgres: { condition: service_healthy } }
 
   erp-ap:
     build: ./scala
     image: i2c/scala
-    environment: { SERVICE: erp-ap, <<: *db }
+    environment: { SERVICE: erp-ap, <<: [*db, *otel] }
     depends_on: { postgres: { condition: service_healthy } }
 
   gateway:
@@ -84,7 +94,7 @@ services:
       SERVICE: gateway
       POLICY_FILE: /config/policy.json
       UPSTREAMS: "bank-remittance=http://bank-remittance:8000/mcp,scoring=http://scoring:8000/mcp,payments=http://payments:8000/mcp,documents=http://documents:8000/mcp,erp-ar=http://erp-ar:8000/mcp,erp-ap=http://erp-ap:8000/mcp"
-      <<: *db
+      <<: [*db, *otel]
     volumes:
       - ./scala/gateway/policy.json:/config/policy.json:ro
     depends_on: [bank-remittance, scoring, payments, documents, erp-ar, erp-ap]
@@ -101,9 +111,29 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       BANK_SIM_REJECT: ${BANK_SIM_REJECT:-FastMove}
       ADMIN_TOKEN: ${I2C_ADMIN_TOKEN:-}
+      I2C_BILLING_TOKEN: ${I2C_BILLING_TOKEN:-}
+      I2C_AR_CHECKOUT_URL: ${I2C_AR_CHECKOUT_URL:-}
+      I2C_AP_CHECKOUT_URL: ${I2C_AP_CHECKOUT_URL:-}
       I2C_KEY: ${I2C_KEY:-}
       I2C_NAME: ${I2C_NAME:-Owner}
       I2C_USERS: ${I2C_USERS:-}
+      I2C_OIDC_ISSUER: ${I2C_OIDC_ISSUER:-}
+      I2C_OIDC_AUDIENCE: ${I2C_OIDC_AUDIENCE:-${I2C_OIDC_CLIENT_ID:-}}
+      I2C_OIDC_JWKS_URL: ${I2C_OIDC_JWKS_URL:-}
+      I2C_OIDC_GROUPS_CLAIM: ${I2C_OIDC_GROUPS_CLAIM:-groups}
+      I2C_OIDC_REQUIRE_EMAIL_VERIFIED: ${I2C_OIDC_REQUIRE_EMAIL_VERIFIED:-true}
+      I2C_OIDC_ALLOW_INSECURE: ${I2C_OIDC_ALLOW_INSECURE:-false}
+      I2C_OIDC_USERS: ${I2C_OIDC_USERS:-}
+      I2C_AUTH: ${I2C_AUTH:-}                     # "password": people sign in with the accounts in Settings > People
+      I2C_MASTER_KEYS: ${I2C_MASTER_KEYS:-}       # v1:<base64 32 bytes>; seals connector secrets (demo generates one)
+      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}           # OpenAI-compatible fallback model server
+      OIDC_ISSUER: ${OIDC_ISSUER:-}               # single sign-on (Entra ID, Okta, Google, Keycloak)
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-http://localhost:3000/api/sso/callback}
+      OIDC_ROLE_MAP: ${OIDC_ROLE_MAP:-}
+      OIDC_DEFAULT_TENANTS: ${OIDC_DEFAULT_TENANTS:-}
+      SCIM_TOKEN: ${SCIM_TOKEN:-}                 # 32+ characters; enables /api/scim/v2
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       I2C_EMAIL_FROM: ${I2C_EMAIL_FROM:-}
       I2C_PUBLIC_URL: ${I2C_PUBLIC_URL:-}
@@ -111,7 +141,7 @@ services:
       I2C_VOICE_TOKEN: ${I2C_VOICE_TOKEN:-}
       I2C_DEMO: ${I2C_DEMO:-false}
       INTAKE_WATCH_SECONDS: "5"    # payment detection: how often data/inbox/<tenant>/ is checked for new files
-      <<: *db
+      <<: [*db, *otel]
     volumes: ["${I2C_DATA_DIR:-./data/${COMPOSE_PROJECT_NAME}}:/data"]
     depends_on: [gateway]
     healthcheck:                   # the JRE image has no curl; bash's /dev/tcp asks GET /api/health
@@ -121,6 +151,11 @@ services:
       retries: 40
       start_period: 5s
 
+  jaeger:                          # trace viewer for the observability profile (OTLP on 4318, UI on 16686)
+    image: jaegertracing/jaeger:latest
+    profiles: [observability]
+    ports: ["127.0.0.1:16686:16686"]
+
   # Operator console: Next.js in plain JavaScript; the browser binding to the API is the Scala.js client
   web:
     build: { context: ., dockerfile: web/Dockerfile }
@@ -129,6 +164,16 @@ services:
       I2C_API_URL: http://api:8090
       I2C_WORKSPACE: ${COMPOSE_PROJECT_NAME}
       I2C_SECURE_COOKIE: ${I2C_SECURE_COOKIE:-false}
+      I2C_OIDC_ISSUER: ${I2C_OIDC_ISSUER:-}
+      I2C_OIDC_CLIENT_ID: ${I2C_OIDC_CLIENT_ID:-}
+      I2C_OIDC_CLIENT_SECRET: ${I2C_OIDC_CLIENT_SECRET:-}
+      I2C_OIDC_REDIRECT_URI: ${I2C_OIDC_REDIRECT_URI:-}
+      I2C_OIDC_SCOPES: ${I2C_OIDC_SCOPES:-openid profile email}
+      I2C_OIDC_LABEL: ${I2C_OIDC_LABEL:-}
+      I2C_OIDC_ALLOW_INSECURE: ${I2C_OIDC_ALLOW_INSECURE:-false}
+      I2C_ALLOW_KEY_LOGIN: ${I2C_ALLOW_KEY_LOGIN:-true}
+      I2C_DEMO: ${I2C_DEMO:-false}               # true + localhost: sign-in page offers "Sign in to demo"
+      I2C_DEMO_KEY: ${I2C_KEY:-}                 # used only when I2C_DEMO=true; never sent to the browser
     ports: ["127.0.0.1:${I2C_PORT:-3000}:3000"]
     depends_on: { api: { condition: service_healthy } }
     healthcheck:                   # through the /api proxy, so "healthy" means the console can reach the API

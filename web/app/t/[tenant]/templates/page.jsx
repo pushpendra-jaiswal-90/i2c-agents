@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { useWorkspace } from "@/components/workspace";
 import { I2C } from "@/lib/api";
 import { DocFrame, ErrorNote, Loading, useAction, useLoad } from "@/components/ui";
 
 export default function Templates() {
   const { tenant } = useParams();
-  const [docType, setDocType] = useState("invoice");
+  const ap=usePathname().endsWith("/ap/templates");
+  const [docType, setDocType] = useState(ap?"payment_advice":"invoice");
   const info = useLoad(() => I2C.template(tenant, docType), [tenant, docType]);
   const [body, setBody] = useState("");
   const [preview, setPreview] = useState(null);
@@ -38,7 +39,7 @@ export default function Templates() {
         <label>
           Document
           <select value={docType} onChange={(e) => { setDocType(e.target.value); setPreview(null); }}>
-            {I2C.docTypes().map((d) => <option key={d} value={d}>{I2C.docTypeLabel(d)}</option>)}
+            {I2C.docTypes().filter(d=>(d==="payment_advice")===ap).map((d) => <option key={d} value={d}>{I2C.docTypeLabel(d)}</option>)}
           </select>
         </label>
         {info.data ? (

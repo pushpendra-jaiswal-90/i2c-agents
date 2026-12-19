@@ -57,8 +57,10 @@ pub fn detect(name: &str, text: &str) -> Detection {
     if head.starts_with("ISA") || head.contains("ST*820") { return found("edi820", false, "EDI 820 remittance advice"); }
     if head.starts_with("01,") && head.contains("\n02,") { return found("bai2", true, "BAI2"); }
     if lower.ends_with(".bai") || lower.ends_with(".bai2") { return found("bai2", true, "BAI2 (by name)"); }
-    let first = head.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    if [',', ';', '\t', '|'].iter().any(|d| first.matches(*d).count() >= 2) || lower.ends_with(".csv") || lower.ends_with(".tsv") {
+    // Indian net-banking exports open with a few title lines (account name, number, period) before the header row.
+    let tabular = head.lines().filter(|l| !l.trim().is_empty()).take(12)
+        .any(|l| [',', ';', '\t', '|'].iter().any(|d| l.matches(*d).count() >= 2));
+    if tabular || lower.ends_with(".csv") || lower.ends_with(".tsv") {
         return found("csv", true, "bank CSV/TSV export");
     }
     Detection { format: None, receipts: false, reason: "not a bank statement, notification or payment message we read".into() }
@@ -77,6 +79,7 @@ mod tests {
         assert_eq!(detect("stmt", ":20:S1\n:25:123\n:60F:C261215INR0,\n:61:2612151215CR100,NTRFX//Y\n").format.as_deref(), Some("mt940"));
         assert_eq!(detect("f", "01,BANK,ACME,261215\n02,ACME\n").format.as_deref(), Some("bai2"));
         assert_eq!(detect("export", "Date,Narration,Ref,Deposit\n").format.as_deref(), Some("csv"));
+        assert_eq!(detect("", "FIRM NAME\nAccount No : 1\n\nDate,Narration,Ref,Deposit\n").format.as_deref(), Some("csv"));
         assert_eq!(detect("r.820", "ISA*00*...").format.as_deref(), Some("edi820"));
         assert_eq!(detect("notes.md", "hello world").format, None);
         assert_eq!(detect("e", "").format, None);

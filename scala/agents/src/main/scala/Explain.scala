@@ -1,11 +1,5 @@
 package i2c.agents
 
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.errors.{AnthropicIoException, AnthropicServiceException}
-import com.anthropic.models.beta.AnthropicBeta
-import com.anthropic.models.beta.messages.{BetaOutputConfig, MessageCreateParams}
-import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
 
 /** Plain-language explanation for each case. The LLM explains; it never decides or moves money.
   * With no Anthropic credentials the explanation comes from a template, so the pipeline runs offline. */
@@ -46,28 +40,10 @@ object Explain:
       case other => other)
     parts.result().filter(_.nonEmpty).mkString(" ")
 
-  private lazy val hasCredentials = sys.env.get("ANTHROPIC_API_KEY").exists(_.nonEmpty) || sys.env.get("ANTHROPIC_AUTH_TOKEN").exists(_.nonEmpty)
-  private lazy val client = AnthropicOkHttpClient.fromEnv()
-
-  def explain(c: ujson.Value): String =
-    if !hasCredentials || sys.env.get("LLM_DISABLED").contains("1") then return template(c)
+  /** The explanation goes through the model gateway (task "explanation"): routed, redacted, metered, with the
+    * template as the fallback. */
+  def explain(c: ujson.Value, tenant: String = ""): String =
+    if tenant.isEmpty then return template(c)
     val facts = ujson.Obj.from(Seq("payment_ref", "customer_id", "currency", "amount_cents", "rail", "status", "match").flatMap(k => c.obj.get(k).map(k -> _)))
-    val params = MessageCreateParams.builder()
-      .model(Config.llmModel)
-      .maxTokens(1024L)
-      .system(system)
-      .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.LOW).build())
-      .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
-      .fallbacksDefault()
-      .addUserMessage(facts.render())
-      .build()
-    try
-      val resp = client.beta().messages().create(params)
-      if resp.stopReason().toScala.map(_.toString).contains("refusal") then template(c)
-      else
-        val text = resp.content().asScala.flatMap(_.text().toScala).map(_.text()).mkString.trim
-        if text.isEmpty then template(c) else text
-    catch
-      case e: AnthropicServiceException =>
-        println(s"  explanation fell back to template (API ${e.statusCode()})"); template(c)
-      case _: AnthropicIoException => template(c)
+    try ModelGateway.complete(tenant, "explanation", system, facts.render(), template(c)).text
+    catch case e: Exception => template(c)

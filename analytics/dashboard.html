@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>I2C · Synthetic portfolio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#132e3c;font:15px/1.5 system-ui,sans-serif}
+header{background:#102c3c;color:white}main,header>div{max-width:1140px;margin:auto;padding:28px}
+header>div,nav,.split{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header small{color:#89e7cf;letter-spacing:.12em;font-weight:700}h1,h2,p{margin:4px 0}h1{font-size:26px}h2{font-size:19px}
+nav{justify-content:flex-start;padding:0 0 20px}button,select{font:inherit;border:1px solid #cad8df;border-radius:8px;padding:10px 15px;background:white;color:#16394b;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#08685c;border-color:#08685c}
+#metrics,.pair{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:16px}
+.pair{grid-template-columns:1fr 1fr}article,section{background:white;border:1px solid #dce4ea;border-radius:13px;padding:20px}
+article strong{display:block;font-size:clamp(17px,1.8vw,24px);font-variant-numeric:tabular-nums;margin:7px 0;overflow-wrap:anywhere}
+p,small,article{color:#516875}article strong,b{color:#103548}.bar{height:9px;background:#eaf0f3;border-radius:4px;overflow:hidden;margin:7px 0 18px}.bar div{height:100%;background:#098274}.warning{color:#a14e16}
+table{border-collapse:collapse;width:100%;margin-top:10px;text-align:left}td,th{padding:10px 5px;border-bottom:1px solid #e2eaed}td:last-child,th:last-child{text-align:right}
+#trace{padding:17px 20px;background:#e1eeef;border-radius:10px;margin-bottom:20px}footer{font-size:13px;color:#526976}
+@media(max-width:840px){.pair{grid-template-columns:1fr}#metrics{grid-template-columns:1fr 1fr}main,header>div{padding:16px}article,section{padding:14px}}
+.scroll{overflow:auto;margin:0 0 16px} .scroll th,.scroll td{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.scroll th:first-child,.scroll td:first-child{text-align:left} .scroll tfoot{font-weight:700;background:#f1f7f8}
+label{font-size:14px;color:#526976} select{margin-left:6px} .positive{color:#08685c} .negative{color:#a14e16}
+</style>
+<header><div><div><small>I2C &nbsp; / &nbsp; SYNTHETIC DATA</small><h1>Cash and payment analysis</h1></div><select aria-label="Company" id="company"></select></div></header>
+<main><nav><button id="AR">Receivables</button><button id="AP">Payables</button><label>Original<select id="original" aria-label="Original currency"></select></label>
+<label>Reporting<select id="report" aria-label="Reporting currency"></select></label><span id="date"></span></nav>
+<div id="metrics"></div>
+<section class="scroll"><h2>Currency exposure</h2>
+<p>Original amounts stay in the document currency. Reporting balances use synthetic closing rates. Positive FX is a gain.</p>
+<table><thead><tr><th>Original</th><th>Documents</th><th>Partial</th><th>Open · original</th><th>Rate</th><th id="openHeading"></th><th>Realized FX</th><th>Unrealized FX</th></tr></thead><tbody id="exposure"></tbody><tfoot id="total"></tfoot></table>
+</section><section class="scroll"><h2>Partial payments</h2><p>One example per original currency. Cash uses settlement rates. Remaining amounts use the closing rate.</p>
+<table><thead><tr><th>Document</th><th>Original face</th><th>Applied</th><th>Remaining</th><th>Cash · reporting</th><th>Open · reporting</th><th>Realized FX</th><th>Unrealized FX</th></tr></thead><tbody id="partial"></tbody></table>
+</section><div class="pair">
+<section><h2>Open balance by age</h2><p>Share of outstanding value</p><br><div id="aging"></div></section>
+<section><h2>Payment evidence</h2><p>Unique movements grouped by reference quality</p>
+<table><thead><tr><th>Evidence</th><th>Count</th><th>Share</th></tr></thead><tbody id="evidence"></tbody></table>
+<p id="due"></p></section></div>
+<div id="trace"></div>
+<footer>Generated locally with DuckDB. This snapshot contains synthetic data only. Balances use the generated allocation ledger. Evidence categories describe individual payments and do not measure matching accuracy.</footer></main>
+<script>
+const data=__RESULTS__, el=id=>document.getElementById(id), num=n=>n.toLocaleString('en-US');
+let side='AR';
+data.firms.forEach((f,i)=>el('company').add(new Option(f.tenant,i)));
+el('original').add(new Option('All',''));
+for(const currency of data.currencies) for(const id of ['original','report'])el(id).add(new Option(currency,currency));
+function render(){
+const f=data.firms[+el('company').value], unit=el('report').value, original=el('original').value;
+const chosen=r=>r.side===side && r.reporting===unit && (!original||r.currency===original);
+const portfolio=f.portfolio.filter(chosen);
+const sum=k=>portfolio.reduce((n,r)=>n+r[k],0);
+const docs=sum('documents'),cash=sum('net_cash'),open=sum('open_reporting'),late=sum('overdue'),partial=sum('partial_count'),due=sum('due_next_30');
+const money=(n,c=unit)=>c+' '+(n/100).toLocaleString(c==='INR'?'en-IN':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const gain=n=>'<td class="'+(n<0?'negative':'positive')+'">'+money(n)+'</td>';
+el('openHeading').textContent='Open · '+unit;
+el('exposure').innerHTML=portfolio.map(r=>'<tr><td>'+r.currency+'</td><td>'+num(r.documents)+'</td><td>'+num(r.partial_count)+'</td><td>'+money(r.open_minor,r.currency)+'</td><td>'+(r.closing_rate/1e6).toFixed(6)+'</td><td>'+money(r.open_reporting)+'</td>'+gain(r.realized)+gain(r.unrealized)+'</tr>').join('');
+el('total').innerHTML='<tr><td>Total · '+unit+'</td><td>'+num(docs)+'</td><td>'+num(partial)+'</td><td colspan="2"></td><td>'+money(open)+'</td>'+gain(sum('realized'))+gain(sum('unrealized'))+'</tr>';
+el('partial').innerHTML=f.examples.filter(chosen).map(r=>'<tr><td>'+r.invoice_id+'</td><td>'+money(r.face_minor,r.currency)+'</td><td>'+money(r.paid_minor,r.currency)+'</td><td>'+money(r.open_minor,r.currency)+'</td><td>'+money(r.net_cash)+'</td><td>'+money(r.open_reporting)+'</td>'+gain(r.realized)+gain(r.unrealized)+'</tr>').join('');
+const pct=(v,total)=>total?(100*v/total).toFixed(1)+'%':'0%';
+for(const k of ['AR','AP'])el(k).setAttribute('aria-pressed',side===k);
+el('date').textContent='As of '+data.as_of+' · '+num(docs)+(side==='AR'?' customer invoices':' supplier bills');
+el('metrics').innerHTML=[['Outstanding',money(open),'Closing value · '+unit],['Overdue',money(late),pct(late,open)+' of outstanding'],[side==='AR'?'Net received':'Net paid',money(cash),'After reversals'],['Partially paid',num(partial),pct(partial,docs)+' of documents']].map(([label,val,sub])=>'<article>'+label+'<strong>'+val+'</strong>'+sub+'</article>').join('');
+el('aging').innerHTML=['Current','1-30','31-60','61-90','91+'].map((label,i)=>{
+const value=f.aging.filter(r=>r[0]===side&&(!original||r[1]===original)&&r[2]===unit&&r[3]===label).reduce((n,r)=>n+r[5],0);
+return '<div class="split"><span>'+label+(i?' days':'')+'</span><b>'+money(value)+' · '+pct(value,open)+'</b></div><div class="bar"><div style="width:'+pct(value,open)+';background:'+(i?'#bc652c':'#098274')+'"></div></div>'}).join('');
+const counts={};
+for(const [s,c,label,n] of f.evidence) if(s===side&&(!original||original===c))counts[label]=(counts[label]||0)+n;
+const rows=Object.entries(counts).map(([label,n])=>[side,label,n]).sort((a,b)=>b[2]-a[2]),total=rows.reduce((n,r)=>n+r[2],0);
+el('evidence').innerHTML=rows.map(([,label,n])=>'<tr><td>'+label+'</td><td>'+num(n)+'</td><td>'+pct(n,total)+'</td></tr>').join('');
+el('due').textContent=money(due)+' due today through the next 30 days.';
+el('trace').textContent='Company total across AR and AP · '+num(f.raw)+' bank events → '+num(f.raw-f.unique)+' duplicate events removed → '+num(f.unique)+' movements reconciled.';
+}
+el('company').onchange=()=>{el('report').value=data.firms[+el('company').value].currency;render()};
+el('report').onchange=el('original').onchange=render;for(const k of ['AR','AP'])el(k).onclick=()=>{side=k;render()};el("company").onchange();
+</script></html>

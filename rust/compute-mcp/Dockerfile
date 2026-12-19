@@ -6,6 +6,7 @@ COPY templates ./templates
 COPY profiles ./profiles
 COPY rules ./rules
 COPY processors ./processors
+COPY models ./models
 RUN cargo test --release && cargo build --release
 
 FROM debian:trixie-slim

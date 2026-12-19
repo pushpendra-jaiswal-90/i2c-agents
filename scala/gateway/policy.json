@@ -72,7 +72,8 @@
     },
     "collections": {
       "allow": [
-        "erp-ar/get_open_items"
+        "erp-ar/get_open_items",
+        "scoring/forecast_receipts"
       ]
     },
     "payment-requests": {
@@ -83,6 +84,28 @@
         "payments/sample_processor_event",
         "payments/list_processors",
         "erp-ar/post_application"
+      ]
+    },
+    "forecasting": {
+      "allow": [
+        "scoring/forecast_receipts"
+      ]
+    },
+    "evaluation": {
+      "allow": [
+        "bank-remittance/get_bank_items",
+        "bank-remittance/get_remittance",
+        "erp-ar/resolve_payer",
+        "erp-ar/get_open_items",
+        "scoring/match_payment"
+      ]
+    },
+    "exception-reasoner": {
+      "allow": [
+        "bank-remittance/get_bank_items",
+        "bank-remittance/get_remittance",
+        "erp-ar/get_open_items",
+        "scoring/rank_candidates"
       ]
     }
   },

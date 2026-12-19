@@ -131,6 +131,7 @@ object Collections:
 
   def prepare(t: String,actor: String,p: ReminderRequest) = tx { db =>
     if !Set("email","whatsapp","voice")(p.channel) then invalid("Select a reminder channel.")
+    if i2c.agents.Memory.legalHoldForInvoice(t,p.invoice) then throw HttpError(423,"legal_hold","This customer is under a legal hold. Reminders are suppressed.")
     val (amount,currency,due,allowed,email) = Db.rows(db,"""SELECT i.open_cents,i.currency,i.due_date,a.whatsapp_ok,
       coalesce(a.email,c.email,'')""" + source + "WHERE i.tenant_id=? AND i.invoice_id=? FOR UPDATE OF i",t,p.invoice)(
       r => (r.getLong(1),r.getString(2),r.getDate(3).toLocalDate,r.getBoolean(4),r.getString(5))).headOption.getOrElse(throw absent)
@@ -179,6 +180,8 @@ object Collections:
         live+" FOR UPDATE OF i,r",t,p.id)(r => (r.getString(1),r.getString(2),r.getString(3),r.getInt(4))).headOption.getOrElse(throw absent)
       if op=="email" && (!enabled || channel!="email" || p.email!=email || !validEmail(email) || p.message.trim.isEmpty || p.message.length>2000) then
         invalid("Verify the email configuration, message and saved contact.")
+      if op!="revoke" && i2c.agents.Memory.legalHoldForInvoice(t,invoice) then
+        throw HttpError(423,"legal_hold","This customer is under a legal hold. Reminders are suppressed.")
       if op!="revoke" then FollowUpPolicy.check(FollowUpPolicy.current(db,t,invoice),tone)
       val n = op match
         case "revoke" => Db.exec(db,"UPDATE ar_reminders SET expires=now() WHERE id=? AND state<>'sending'",p.id)

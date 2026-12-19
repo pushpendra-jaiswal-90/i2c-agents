@@ -347,14 +347,30 @@ object PaymentRequests:
     val c = ujson.Obj("case_id" -> s"CASE-$tenant-$ref".take(120), "run_id" -> newRun(), "payment_ref" -> ref, "customer_id" -> cust, "currency" -> ccy,
       "amount_cents" -> amount, "rail" -> method.map(_.toUpperCase).getOrElse("CARD"), "source_format" -> s"processor:$processor",
       "exception_type" -> m("exception_type"), "confidence" -> 1.0, "match" -> m, "status" -> "needs_review", "detected_via" -> s"processor:$processor")
-    c("status") =
-      if applied <= 0 then "needs_review"
-      else try CashApp.post(mcp, tenant, c) catch case e: ToolError => { notes.arr += ujson.Str(s"posting refused: ${e.code}"); "needs_review" }
+    val policy=Policy.get(tenant)
+    if Memory.approved(tenant,cust).exists(f=>f.key=="strategic_account" && f.value=="true") then
+      policy("strategic_accounts").arr += ujson.Str(cust)
+    val outcome = Trust.evaluate(tenant,policy,Settings.get(tenant),cust,
+      ujson.Obj("amount_cents" -> amount,"currency" -> ccy,"bank_ref" -> ref,"processor" -> processor),m,
+      Seq(ujson.Obj("invoice_id" -> inv,"open_cents" -> open)),Nil,Trust.history(tenant,cust,ccy))
+    c("controls") = outcome.json
+    c("sampled") = outcome.sampled
+    c("status") = outcome.action match
+      case "post" | "hold" =>
+        try
+          val held = outcome.action=="hold"
+          val result = CashApp.post(mcp,tenant,c,dryRunOnly=held)
+          if held then "awaiting_approval" else result
+        catch case e: ToolError => { notes.arr += ujson.Str(s"posting refused: ${e.code}"); "needs_review" }
+      case "shadow" => "shadow"
+      case "suggest" => "suggested"
+      case _ => "needs_review"
     c("explanation") = Explain.template(c)
     CashApp.saveCase(tenant, c)
-    Audit.log(tenant, s"agent:$agentId", c("status").str match { case "posted" => "cash.posted"; case "awaiting_approval" => "cash.held_for_approval"; case _ => "cash.needs_review" },
+    Audit.log(tenant, s"agent:$agentId", c("status").str match { case "shadow" => "cash.shadow"; case "posted" => "cash.posted"; case "awaiting_approval" => "cash.held_for_approval"; case _ => "cash.needs_review" },
       ref, ujson.Obj("case_id" -> c("case_id"), "request_id" -> requestId, "invoice_id" -> inv, "applied_cents" -> applied, "amount_cents" -> amount, "currency" -> ccy))
     c("status").str match
+      case "shadow" => "shadow"
       case "posted" => "posted"
       case "awaiting_approval" => "awaiting_approval"
       case _ => "needs_review"

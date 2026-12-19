@@ -21,6 +21,8 @@ mod risk;
 mod detect;
 mod routing;
 mod collect;
+mod forecast;
+mod ranker;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -641,7 +643,21 @@ impl Scoring {
         }
         Ok(Json(matcher::match_payment_ctx(req.amount_cents, &req.remittance_lines, &req.open_items, &req.context)))
     }
+
+    #[tool(name = "forecast_receipts", description = "Weekly cash-receipts forecast (default 13 weeks) with 20 equally likely pay dates per open invoice from how the customer's past invoices landed (last 60, shrunk toward the overall pattern), product-line lateness, dispute delay, promises weighted by the customer's keep rate, short-payment rate and a default allowance from the credit-risk score, plus each product line's billing run-rate. Also returns each invoice's expected pay date. Pure computation.")]
+    async fn forecast_receipts(&self, Parameters(req): Parameters<forecast::ForecastRequest>) -> Result<Json<forecast::ForecastResult>, String> {
+        forecast::forecast(&req).map(Json)
+    }
+
+    #[tool(name = "rank_candidates", description = "Score candidate invoice sets (single invoices and sets of up to three of the customer's open items near the amount) for one payment with the calibrated gradient-boosted match ranker. Returns the best candidates with the probability that each is what the customer paid, and the threshold at or above which the best may be proposed. Pure computation; it proposes, it never posts.")]
+    async fn rank_candidates(&self, Parameters(req): Parameters<ranker::RankRequest>) -> Result<Json<ranker::RankResult>, String> {
+        if req.amount_cents <= 0 { return Err("invalid_amount: amount_cents must be positive".into()); }
+        if req.open_items.len() > 400 { return Err("too_many_items: at most 400 open items".into()); }
+        Ok(Json(ranker::rank(&RANKER, &req)))
+    }
 }
+
+static RANKER: std::sync::LazyLock<ranker::Model> = std::sync::LazyLock::new(ranker::shipped);
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Scoring {}
@@ -650,6 +666,19 @@ impl ServerHandler for Scoring {}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // offline training of the match ranker: compute-mcp train-ranker [payments] [seed] [rounds] [out]
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("train-ranker") {
+        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20000);
+        let seed = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(7);
+        let rounds = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(120);
+        let out = args.get(5).cloned().unwrap_or_else(|| "models/ranker.json".into());
+        let m = ranker::train(n, seed, rounds);
+        std::fs::write(&out, serde_json::to_string(&m)?)?;
+        println!("{}", serde_json::to_string_pretty(&m.metrics)?);
+        println!("proposal threshold {:.2}; model written to {out}", m.proposal_threshold);
+        return Ok(());
+    }
     let server = std::env::var("SERVER").unwrap_or_else(|_| "bank-remittance".into());
     let port = std::env::var("PORT").unwrap_or_else(|_| "8000".into());
     let hosts: Vec<String> = std::env::var("ALLOWED_HOSTS")

@@ -102,6 +102,13 @@ object ArTools:
     Using.resource(Db.conn()) { c =>
       c.setAutoCommit(false)
       try
+        if !dryRun then
+          val guard = Db.ps(c, """SELECT coalesce(policy#>>'{autonomy,cash_application}','shadow') <> 'shadow'
+            AND NOT coalesce((policy#>>'{kill_switches,cash_application}')::boolean,false)
+            AND NOT (coalesce((policy#>>'{period_freeze,active}')::boolean,false)
+              AND coalesce((policy#>>'{period_freeze,until}')::date >= current_date,true))
+            FROM tenant_policy WHERE tenant_id=? FOR SHARE""",tenant).executeQuery()
+          if !guard.next() || !guard.getBoolean(1) then throw ToolError("posting_blocked","Shadow, freeze or kill switch prevents ledger writes")
         val pr = Db.ps(c, "SELECT posting_id FROM postings WHERE idempotency_key = ?", key).executeQuery()
         if pr.next() then
           c.rollback()
