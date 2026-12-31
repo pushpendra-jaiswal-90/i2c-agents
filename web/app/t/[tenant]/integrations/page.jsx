@@ -16,6 +16,14 @@ const examples = {
   whatsapp: { phone_number_id: "1234567890", token_secret: "whatsapp.token", language: "en" },
   email: { from: "accounts@yourcompany.example", api_key_secret: "resend.key", subject: "Payment reminder" },
   credit_bureau: { bureau: "crif" },
+  // TallyPrime: live mode posts XML to Tally's HTTP server (F1 Help > Settings > Connectivity: "Client/Server", port 9000)
+  tally: { url: "http://tally-pc:9000", company: "Acme Industries Pvt Ltd", debtor_groups: ["Sundry Debtors"], creditor_groups: ["Sundry Creditors"],
+    ledgers: { bank: "HDFC Bank", tds_receivable: "TDS Receivable", tds_payable: "TDS Payable", deductions: "Discount Allowed", bank_charges: "Bank Charges" },
+    party_map: {}, every_minutes: 60 },
+  // MCSCA (Mehta Computer Services, Surat): live mode reads its MySQL database with a read-only account
+  mcs: { host: "mcs-server", port: "3306", database: "mcsca", user: "i2c_readonly", password_secret: "mcs.db.password", company: "01", year: "2026",
+    sales_books: ["SALE"], purchase_books: ["PURC"], debtor_groups: ["SD"], creditor_groups: ["SC"], receipt_book: "BANK", payment_book: "BANK",
+    account_codes: { "HDFC Bank": "B0001" }, party_map: {}, every_minutes: 60 },
 };
 
 export default function Integrations() {

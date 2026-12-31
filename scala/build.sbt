@@ -15,6 +15,7 @@ val pdfbox    = "org.apache.pdfbox" % "pdfbox" % "3.0.8"          // text of rem
 val nimbus    = "com.nimbusds" % "nimbus-jose-jwt" % "10.11.1"    // OIDC ID token checks (JWKS, RS256/ES256)
 val sshd      = "org.apache.sshd" % "sshd-sftp" % "2.21.0"        // bank SFTP connector
 val otelApi   = "io.opentelemetry" % "opentelemetry-api" % "1.60.1" // spans; a no-op unless the OpenTelemetry Java agent is attached
+val mariadb   = "org.mariadb.jdbc" % "mariadb-java-client" % "3.5.6"  // MCSCA books (MySQL), read only; LGPL
 
 def fatJar(name: String) = Seq(
   assembly / assemblyJarName := s"$name.jar",
@@ -46,7 +47,7 @@ lazy val gateway = (project in file("gateway"))
 // Agents (cash application, invoicing, AP payments), seed data and evaluation: MCP clients through the gateway
 lazy val agents = (project in file("agents"))
   .settings(name := "agents", Compile / unmanagedSourceDirectories += (ThisBuild / baseDirectory).value / "shared/src/main/scala",
-    libraryDependencies ++= Seq(mcpSdk, postgres, slf4j, upickle, anthropic, scalaXml, bcprov, pdfbox, sshd, otelApi, munit), fatJar("agents"))
+    libraryDependencies ++= Seq(mcpSdk, postgres, slf4j, upickle, anthropic, scalaXml, bcprov, pdfbox, sshd, otelApi, mariadb, munit), fatJar("agents"))
 
 // API models in shared/ are compiled into both the JVM API and the Scala.js client: one source of truth for the JSON contract.
 

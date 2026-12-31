@@ -135,6 +135,12 @@ object Target:
     call("PUT", s"${t(tenant)}/integrations/connectors/${enc(id)}", Some(ujson.Obj("kind" -> kind, "mode" -> mode, "config" -> ujson.read(configJson)).render()))
   @JSExport def runConnector(tenant: String, id: String) = post0(s"${t(tenant)}/integrations/connectors/${enc(id)}/run")
   @JSExport def setConnector(tenant: String, id: String, on: Boolean) = post0(s"${t(tenant)}/integrations/connectors/${enc(id)}/${if on then "enable" else "disable"}")
+  // ---------- bookkeeping: Tally and MCSCA books against AR and AP ----------
+  @JSExport def bookkeeping(tenant: String) = get(s"${t(tenant)}/bookkeeping")
+  @JSExport def syncBooks(tenant: String, id: String) = post0(s"${t(tenant)}/bookkeeping/${enc(id)}/sync")
+  @JSExport def previewVouchers(tenant: String, id: String) = post0(s"${t(tenant)}/bookkeeping/${enc(id)}/preview")
+  @JSExport def exportVouchers(tenant: String, id: String, only: js.UndefOr[js.Array[String]] = js.undefined) =
+    call("POST", s"${t(tenant)}/bookkeeping/${enc(id)}/export", Some(ujson.Obj("only" -> ujson.Arr.from(only.toOption.map(_.toList).getOrElse(Nil).map(ujson.Str(_)))).render()))
   @JSExport def secrets(tenant: String) = get(s"${t(tenant)}/secrets")
   @JSExport def putSecret(tenant: String, name: String, value: String) = put(s"${t(tenant)}/secrets/${enc(name)}", SecretValue(value))
   @JSExport def deleteSecret(tenant: String, name: String) = call("DELETE", s"${t(tenant)}/secrets/${enc(name)}", None)

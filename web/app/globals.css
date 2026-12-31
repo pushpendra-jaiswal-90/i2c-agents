@@ -468,7 +468,8 @@ summary, a { color: var(--accent-text); }
 .desk-head { justify-content:space-between; padding:14px 0; margin-bottom:14px; border-bottom:1px solid var(--line); }
 .desk-head > div { gap:4px; }
 .desk-head button { border:0; color:var(--muted); background:transparent; padding:8px 12px; }
-.desk-head button[aria-pressed=true],.desk-head button:hover { background:var(--accent-soft);color:var(--accent-text); }
+/* :not() list matches the global button hover rule so a hovered desk tab keeps the soft style */
+.desk-head button:is([aria-pressed=true],:hover):not(.link):not(.secondary):not(.chip):not(.group) { background:var(--accent-soft);border-color:transparent;color:var(--accent-text); }
 .desk-search { margin:12px 0; }
 .desk-search input { width:min(100%,320px); }
 .desk table { margin:14px 0 0; box-shadow:none; }

@@ -445,6 +445,62 @@ object Platform:
         revoked_at timestamptz,
         PRIMARY KEY (product,payment_ref));
       ALTER TABLE practice_reminders ADD COLUMN IF NOT EXISTS sent boolean NOT NULL DEFAULT false;
+    """,
+    // bookkeeping connectors (Tally, MCSCA): the books' snapshot, each sync, and every voucher sent to the books
+    "2026-12-31-books" -> """
+      CREATE TABLE IF NOT EXISTS book_parties (
+        tenant_id     text NOT NULL,
+        connector_id  text NOT NULL,
+        side          text NOT NULL CHECK (side IN ('ar','ap')),
+        party_key     text NOT NULL,            -- Tally ledger name, MCSCA account code
+        name          text NOT NULL,
+        gstin         text,
+        balance_cents bigint NOT NULL,          -- owed to us (ar) or by us (ap)
+        PRIMARY KEY (tenant_id, connector_id, side, party_key));
+      CREATE TABLE IF NOT EXISTS book_bills (
+        tenant_id     text NOT NULL,
+        connector_id  text NOT NULL,
+        side          text NOT NULL CHECK (side IN ('ar','ap')),
+        party_key     text NOT NULL,
+        bill_ref      text NOT NULL,
+        bill_date     date,
+        due_date      date,
+        amount_cents  bigint NOT NULL,
+        open_cents    bigint NOT NULL,
+        PRIMARY KEY (tenant_id, connector_id, side, party_key, bill_ref));
+      CREATE TABLE IF NOT EXISTS book_syncs (
+        id            bigserial PRIMARY KEY,
+        tenant_id     text NOT NULL,
+        connector_id  text NOT NULL,
+        kind          text NOT NULL,
+        mode          text NOT NULL,
+        started_at    timestamptz NOT NULL,
+        finished_at   timestamptz NOT NULL DEFAULT now(),
+        status        text NOT NULL,            -- ok | failed
+        parties       integer NOT NULL DEFAULT 0,
+        bills         integer NOT NULL DEFAULT 0,
+        ar_difference_cents bigint NOT NULL DEFAULT 0,
+        ap_difference_cents bigint NOT NULL DEFAULT 0,
+        mismatches    integer NOT NULL DEFAULT 0,
+        detail        text,
+        by_actor      text NOT NULL);
+      CREATE INDEX IF NOT EXISTS book_syncs_recent ON book_syncs (tenant_id, connector_id, id DESC);
+      CREATE TABLE IF NOT EXISTS book_vouchers (
+        tenant_id     text NOT NULL,
+        connector_id  text NOT NULL,
+        side          text NOT NULL CHECK (side IN ('ar','ap')),
+        source_id     text NOT NULL,            -- posting_id (ar) or payment_id (ap)
+        voucher_type  text NOT NULL,            -- Receipt | Payment
+        voucher_no    text NOT NULL,
+        voucher_date  date NOT NULL,
+        party         text NOT NULL,
+        amount_cents  bigint NOT NULL,
+        currency      text NOT NULL,
+        status        text NOT NULL,            -- sent (Tally accepted it) | file (written for import) | failed
+        detail        text,
+        by_actor      text NOT NULL,
+        at            timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (tenant_id, connector_id, side, source_id));
     """
   )
 
