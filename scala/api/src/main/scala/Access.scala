@@ -13,7 +13,7 @@ object Access:
   val legacyPermissions: Map[String, Set[String]] = Map(
     "individual" -> (i2c.agents.Roles.permissions("owner") + i2c.agents.Roles.practiceWork),
     "manager" -> (i2c.agents.Roles.permissions("ar_manager") ++ Set(i2c.agents.Roles.platformAdmin, i2c.agents.Roles.creditManage, i2c.agents.Roles.billingRelease)),
-    "operator" -> Set("read", "cash.operate", "unapplied.manage", "deductions.work", "collections.work", "memory.suggest", "forecast.read", "billing.release"),
+    "operator" -> Set("read", "cash.operate", "unapplied.manage", "deductions.work", "collections.work", "memory.suggest", "forecast.read", "billing.release", "books.sync"),
     "approver" -> Set("read", "cash.approve", "refund.approve", "memory.approve", "credit.manage", "policy.approve", "forecast.read"),
     "treasury" -> Set("read", "forecast.read", "refund.approve"),
     "viewer" -> Set("read", "audit.read", "forecast.read"))

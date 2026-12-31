@@ -226,6 +226,7 @@ Because `I2C_DEMO=true` and the address is localhost, the sign-in page shows **S
 | Customers | Churn risk and credit risk for every customer, with the reasons and what to do. Filter, search and sort by revenue at risk; 50 per page |
 | Customer | 12 months of orders, days to pay now and before, exposure against the limit, the signals behind each score, a what-if credit check for a new order, and the customer's orders with override |
 | Orders | New orders with the credit-risk agent's decision (approve, approve with conditions, hold, ask for prepayment), the reasons and conditions. A named person can release or change any hold |
+| Bookkeeping | The company's books in TallyPrime or MCSCA against open invoices (AR) and bills (AP): totals and the difference per side, each customer and vendor with its ledger, the bills that do not agree, and the receipt and payment vouchers ready to send. See [Bookkeeping](#bookkeeping-tally-and-mcsca) |
 | Onboard a company | Company (GSTIN check digit, PAN inside the GSTIN), bank account, then customers, open invoices, vendors and bills from CSV. Each file is checked in the browser with the import's own rules before anything is sent |
 
 Rendered documents are shown in a sandboxed frame with scripts disabled, because templates are written by tenants.
@@ -548,6 +549,69 @@ audit chain.
 **CI** (`.github/workflows/ci.yml`): Rust and Scala tests, the end-to-end run (`scripts/services.sh`,
 `scripts/e2e.sh`, `scripts/smoke.sh` with 40 role checks), the restore test, and the console build.
 
+## Bookkeeping: Tally and MCSCA
+
+Most Indian companies keep their books in TallyPrime, and many in Gujarat use MCSCA from Mehta Computer Services, Surat
+(https://mcssurat.com). Two connector kinds connect those books to AR and AP (`scala/agents/src/main/scala/Books.scala`):
+
+| | TallyPrime (`tally`) | MCSCA (`mcs`) |
+|---|---|---|
+| Live: read | Tally's XML server (TallyPrime: F1 Help > Settings > Connectivity, port 9000): groups, ledgers with closing balance and GSTIN, bills outstanding | MCSCA's MySQL database with a read-only account: accounts (`mnpim`) and the vouchers still outstanding in the sales and purchase books (`mntra`, `amnt - (amntrp + amntrpad)`), for one company and year |
+| Live: write | Receipt and Payment vouchers with bill-wise allocation (Agst Ref), one import per voucher, `REMOTEID` so a voucher is never booked twice | MCSCA has no import interface: a voucher CSV in its field names (`cocd, coyr, bkcd, trdt, vono, crdr, accd, …`) in `DATA_DIR/outbox/<tenant>/books/<id>/` |
+| Sandbox | Reads Tally XML exports (`groups.xml`, `ledgers.xml`, `bills.xml`) from `DATA_DIR/sandbox/books/<tenant>/<id>/`; writes the import XML to the outbox | Reads `parties.csv` and `outstanding.csv` from the same folder; writes the voucher CSV |
+
+When the sandbox folder is empty, the first sync writes sample books made from the open invoices and bills, with planted
+differences per side (an old bill the books still carry; with three or more open items, also an item left out and an
+amount off by ₹500). Replace the
+files with your own export to reconcile real books without a live connection.
+
+**Sync** (button, schedule `every_minutes`, or `agents connectors run`) reads the books and keeps a snapshot. Nothing in
+the books changes. Parties are matched by `party_map` (i2c customer or vendor id to ledger), then GSTIN, then name
+(legal suffixes ignored); bills by reference within the matched party. Differences of up to ₹1 are rounding. Invoices
+and bills in another currency are counted but not compared (books hold them in the base currency).
+
+| To review | Meaning |
+|---|---|
+| Not in books | Open in i2c, no bill with this reference in the books |
+| Not open in i2c | Outstanding in the books, closed or unknown in i2c |
+| Amount differs | Both have it open, for different amounts |
+| Settled in books | The books show the bill settled; i2c still has it open |
+| Party not in books / only in books | A customer or vendor with no matching ledger, or a ledger with a balance and nothing open in i2c |
+
+**Vouchers.** Every AR posting (bank Dr, customer Cr per invoice, TDS and deductions Dr, the same arithmetic as the SAP
+journal) and every AP payment the bank settled (vendor Dr per bill, bank Cr, TDS payable Cr) becomes a voucher. A
+voucher is held back with the reason when it does not balance, is not in the base currency, names a ledger the books
+do not have, or the period is frozen. **Preview** shows the XML or CSV and sends nothing. **Send** needs the
+`books.post` permission; sync and preview need `books.sync`.
+
+| Permission | Roles |
+|---|---|
+| `books.sync` | owner, AR manager, cash analyst; `individual`, `manager` and `operator` keys |
+| `books.post` | owner, AR manager; `individual` and `manager` keys. The controller role stays read only |
+
+```bash
+# TallyPrime on the office network; the ledger names are the ones in your Tally company
+docker compose run --rm agent connectors put --tenant acme-in --id tally --kind tally --mode live --by admin \
+  --config '{"url":"http://tally-pc:9000","company":"Acme Industries Pvt Ltd","ledgers":{"bank":"HDFC Bank","tds_receivable":"TDS Receivable","tds_payable":"TDS Payable"}}'
+# MCSCA: create a MySQL user with SELECT only, store its password, name the books and groups
+docker compose run --rm agent secrets put --tenant acme-in --name mcs.db.password --by admin   # asks for the value; or use the Integrations page
+docker compose run --rm agent connectors put --tenant acme-in --id mcs --kind mcs --mode live --by admin \
+  --config '{"host":"mcs-server","database":"mcsca","user":"i2c_readonly","password_secret":"mcs.db.password","company":"01","year":"2026","sales_books":["SALE"],"purchase_books":["PURC"],"debtor_groups":["SD"],"creditor_groups":["SC"]}'
+docker compose run --rm agent connectors run --tenant acme-in --id tally      # sync and reconcile
+docker compose run --rm agent books status --tenant acme-in
+docker compose run --rm agent books export --tenant acme-in --id tally --dry-run true
+```
+
+Settings: `debtor_groups` and `creditor_groups` (Tally group names, default Sundry Debtors and Sundry Creditors, sub-groups
+included; MCSCA group codes), `ledgers` (bank, tds_receivable, tds_payable, deductions, bank_charges), `party_map`,
+`export_from` (first voucher date), for MCSCA `receipt_book`, `payment_book` and `account_codes` (ledger name to
+account code). The book codes and group codes come from your MCSCA installation.
+
+Checked by `BooksSpec` (parsing, signs, reconciliation, voucher XML and CSV) and `tests/bookkeeping.sh`: the API against a
+Tally stand-in (`tests/mock-tally.mjs`, which rejects unknown ledgers and unbalanced vouchers and settles allocated
+bills) and MariaDB with MCSCA's tables (`tests/mcs-fixture.sql`). No real TallyPrime or MCSCA installation was used:
+before going live, run one sync and a preview against a copy of the company's books.
+
 ## Guardrails
 
 - **Tenant isolation.** Every agent run carries `X-Tenant-Id`. The gateway refuses a call that names another tenant
@@ -587,7 +651,7 @@ payment is rejected by the bank (AC04, closed account), and the bill reopens for
 
 ## Tests
 
-Run `cd scala && sbt api/test gateway/test webClient/fastLinkJS`, then build the console with `npm ci && npm run build` from `web/`. From the repository root, `bash tests/workspace.sh` checks the console and API with disposable PostgreSQL and local ports 18909 and 18910.
+Run `cd scala && sbt api/test gateway/test webClient/fastLinkJS`, then build the console with `npm ci && npm run build` from `web/`. From the repository root, `bash tests/workspace.sh` checks the console and API with disposable PostgreSQL and local ports 18909 and 18910, and `bash tests/bookkeeping.sh` checks the Tally and MCSCA connectors with disposable PostgreSQL and MariaDB and local ports 18928 and 18929.
 
 ```bash
 cd rust/compute-mcp && cargo test     # 49 tests: parsers, validators, matcher, GST, templates, pain.001/002, risk
@@ -605,5 +669,6 @@ This is how the suites above were run end to end.
 
 Live connections need each provider's account: your identity provider's client, bank SFTP or API onboarding, the SAP
 communication user, WhatsApp Business and Resend keys, a credit bureau contract. All of them run in sandbox mode today.
-Also not built: a full sanctions list feed (OFAC SDN, EU, UK, UN), IRP submission of the e-invoice JSON, and Tally or
-Zoho connectors for onboarding. Churn, credit and ranker models are trained on synthetic data only.
+Also not built: a full sanctions list feed (OFAC SDN, EU, UK, UN), IRP submission of the e-invoice JSON, Zoho Books, and
+importing customers, vendors and open items from Tally or MCSCA during onboarding (the bookkeeping connectors read and
+reconcile them, they do not create them). Churn, credit and ranker models are trained on synthetic data only.

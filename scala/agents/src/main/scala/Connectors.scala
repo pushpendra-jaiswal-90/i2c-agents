@@ -20,6 +20,7 @@ import scala.util.Try
   *                   the request and a simulated confirmation
   *  - whatsapp       WhatsApp Cloud API template messages; email: Resend. Both suppressed under a legal hold
   *  - credit_bureau  the bureau's report file (CSV: customer or tax id, score, rating, defaults) into bureau_reports
+  *  - tally, mcs     the company's books (TallyPrime, MCSCA): read and reconciled with AR and AP, see Books
   *
   * A connector that keeps failing is switched off after 3 failures and says why; every run is audited. */
 object Connectors:
@@ -32,7 +33,7 @@ object Connectors:
     def secret(name: String): String = Secrets.get(tenant, need(name), s"connector:$id")
       .getOrElse(throw ToolError("connector_secret", s"$id: secret ${need(name)} is not in the secrets store"))
 
-  val kinds = Set("bank_sftp", "bank_api", "sap_journal", "whatsapp", "email", "credit_bureau")
+  val kinds = Set("bank_sftp", "bank_api", "sap_journal", "whatsapp", "email", "credit_bureau") ++ Books.kinds
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private def dir(parts: String*): Path = { val p = Path.of(Config.dataDir, parts*); Files.createDirectories(p); p }
 
@@ -57,6 +58,12 @@ object Connectors:
     for (k, v) <- config.value do
       if Set("password", "token", "api_key", "client_secret", "private_key", "secret", "access_token").contains(k) || k.endsWith("_password") then
         throw ToolError("secret_in_config", s"$k looks like a credential: store it with the secrets store and name it as ${k}_secret")
+    if kind == "mcs" && mode == "live" && Seq("host", "database", "user", "company", "year").exists(k => !config.value.get(k).flatMap(_.strOpt).exists(_.nonEmpty)) then
+      throw ToolError("connector_config", "live MCSCA needs host, database, user, company and year (and password_secret for the read-only account)")
+    if kind == "tally" && mode == "live" then
+      val u = config.value.get("url").flatMap(_.strOpt).getOrElse("http://localhost:9000")
+      if !scala.util.Try(java.net.URI.create(u)).toOption.exists(x => Set("http", "https")(x.getScheme) && x.getHost != null) then
+        throw ToolError("connector_config", "live Tally needs url: TallyPrime's XML server, for example http://tally-pc:9000")
     if kind == "bank_sftp" && mode == "live" && !config.value.contains("host_key_sha256") then
       throw ToolError("host_key_required", "live SFTP needs the bank's host key fingerprint (host_key_sha256)")
     val before = Try(get(tenant, id)).toOption
@@ -81,6 +88,7 @@ object Connectors:
       case "bank_api" => BankApi.pull(c)
       case "sap_journal" => Sap.post(c, LocalDate.now(), by)
       case "credit_bureau" => Bureau.load(c)
+      case "tally" | "mcs" => Books.sync(c, by)
       case other => s"$other sends messages when collections asks; nothing to pull")
     val (text, failed) = result.fold(e => (s"failed: ${e.getMessage}", true), r => (r, false))
     Db.use(db => Db.exec(db,
@@ -356,5 +364,5 @@ object Connectors:
   /** Scheduled pulls (Background): every enabled pull connector whose interval has passed. */
   def due(): List[Connector] =
     Platform.migrate()
-    Db.use(db => Db.rows(db, s"""SELECT $cols FROM connectors WHERE enabled AND kind IN ('bank_sftp','bank_api','credit_bureau')
+    Db.use(db => Db.rows(db, s"""SELECT $cols FROM connectors WHERE enabled AND kind IN ('bank_sftp','bank_api','credit_bureau','tally','mcs')
       AND (last_run_at IS NULL OR last_run_at < now() - make_interval(mins => coalesce((config->>'every_minutes')::int, 15)))""")(row))

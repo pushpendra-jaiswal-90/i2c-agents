@@ -228,22 +228,24 @@ object Roles:
   val setupManage = "setup.manage"
   val practiceWork = "practice.work"
   val practiceWriteOff = "practice.write_off"
+  val booksSync = "books.sync"                // read the company's books (Tally, MCSCA) and reconcile them with AR and AP
+  val booksPost = "books.post"                // send receipt and payment vouchers to the books
 
   val permissions: Map[String, Set[String]] = Map(
     // enterprise roles (architecture, Phase B)
-    "cash_analyst" -> Set(read, cashOperate, cashApprove, unappliedManage, memorySuggest, forecastRead),
+    "cash_analyst" -> Set(read, cashOperate, cashApprove, unappliedManage, memorySuggest, forecastRead, booksSync),
     "deductions_analyst" -> Set(read, deductionsWork, memorySuggest),
     "collector" -> Set(read, collectionsWork, memorySuggest, forecastRead),
     "credit_manager" -> Set(read, creditManage, memorySuggest, forecastRead),
     "billing_specialist" -> Set(read, billingRelease),
     "ar_manager" -> Set(read, cashOperate, cashApprove, unappliedManage, refundApprove, deductionsWork, collectionsWork, memorySuggest, memoryApprove,
-      policyPropose, policyApprove, auditRead, forecastRead),
+      policyPropose, policyApprove, auditRead, forecastRead, booksSync, booksPost),
     "controller" -> Set(read, auditRead, forecastRead),
     "ai_engineer" -> Set(read, evaluationRun, policyPropose, auditRead),
     "platform_admin" -> Set(platformAdmin, auditRead),
     "owner" -> Set(read, cashOperate, cashApprove, unappliedManage, refundApprove, deductionsWork, collectionsWork, creditManage, billingRelease,
       memorySuggest, memoryApprove, policyPropose, policyApprove, evaluationRun, platformAdmin, auditRead, forecastRead, payablesOperate,
-      payablesApprove, treasuryRelease, setupManage),
+      payablesApprove, treasuryRelease, setupManage, booksSync, booksPost),
     // practice edition
     "partner" -> Set(read, practiceWork, practiceWriteOff, policyPropose, policyApprove, auditRead, platformAdmin),
     "accounts_executive" -> Set(read, practiceWork))

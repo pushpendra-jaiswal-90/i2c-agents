@@ -94,6 +94,19 @@ object Main:
           println(c.json.render())
         case List("connectors", "run") => println(Connectors.run(need("tenant"), need("id"), flags.getOrElse("by", "system:cli")))
         case List("connectors", "list") => Connectors.list(need("tenant")).foreach(c => println(f"${c.id}%-16s ${c.kind}%-14s ${c.mode}%-8s ${if c.enabled then "on" else "OFF"}%-4s ${c.lastResult.getOrElse("")}"))
+        // bookkeeping (Tally, MCSCA): `connectors run` syncs and reconciles; these show and send vouchers
+        case List("books", "status") =>
+          val d = Books.dashboard(need("tenant"), Subscriptions.active())
+          for b <- d("books").arr do
+            println(s"${b("connector")("id").str} (${b("connector")("kind").str}, ${b("connector")("mode").str})")
+            for (side, s) <- b("summary").obj if s != ujson.Null do
+              println(f"  $side%-3s i2c ${Books.rupees(s("i2cOpen").num.toLong)}%15s  books ${Books.rupees(s("booksBalance").num.toLong)}%15s  difference ${Books.rupees(s("difference").num.toLong)}%12s  ${s("mismatches").num.toInt} to review")
+            println(s"  vouchers ready ${b("exports")("ready").num.toInt}, blocked ${b("exports")("blocked").num.toInt}")
+        case List("books", "export") =>
+          val c = Connectors.get(need("tenant"), need("id"))
+          if !Books.kinds(c.kind) then fail(s"${c.id} is not a bookkeeping connector")
+          val r = Books.send(c, flags.getOrElse("by", "system:cli"), dryRun = flags.get("dry-run").contains("true"))
+          println(ujson.Obj("ready" -> r("ready"), "blocked" -> r("blocked"), "sent" -> r("sent"), "failed" -> r("failed"), "file" -> r.obj.getOrElse("file", ujson.Null)).render())
         case List("message", "send") =>
           println(Connectors.Messaging.send(need("tenant"), need("channel"), flags.get("customer"), need("to"), need("text"), flags.get("template"), flags.getOrElse("by", "system:cli")).render())
         case List("secrets", "put") =>

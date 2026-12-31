@@ -52,8 +52,10 @@ object Background:
     pool.scheduleWithFixedDelay(() => once("webhooks")(Integrations.deliver()), 10, 10, TimeUnit.SECONDS)
     pool.scheduleWithFixedDelay(() => once("connector-health")(connectorHealth()), 60, 60, TimeUnit.SECONDS)
     pool.scheduleWithFixedDelay(() => once("audit-anchor")(anchor()), 30, 3600, TimeUnit.SECONDS)
-    // scheduled pulls: bank SFTP and API statements, bureau files (each connector says how often)
-    pool.scheduleWithFixedDelay(() => once("connectors")(if Billing.current.modules("ar") then i2c.agents.Connectors.due().foreach(c =>
+    // scheduled pulls: bank SFTP and API statements, bureau files (each connector says how often); the books (Tally,
+    // MCSCA) serve AP as well, so they also run for an AP-only subscription
+    pool.scheduleWithFixedDelay(() => once("connectors")(if Billing.current.modules.nonEmpty then i2c.agents.Connectors.due()
+      .filter(c => Billing.current.modules("ar") || i2c.agents.Books.kinds(c.kind)).foreach(c =>
       scala.util.Try(i2c.agents.Db.withTenant(c.tenant)(i2c.agents.Connectors.run(c.tenant, c.id, "system:schedule"))))), 45, 60, TimeUnit.SECONDS)
 
 /** Per-address limit on sign-in attempts (10 failures in 10 minutes), on top of the per-account lockout. */

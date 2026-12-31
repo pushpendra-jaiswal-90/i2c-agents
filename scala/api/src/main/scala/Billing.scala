@@ -44,6 +44,7 @@ object Billing:
       case ("summary"|"attention"|"onboarding"|"bank-accounts"|"bank-files"|"import"|"market") :: _ if modules.nonEmpty =>
         if path.startsWith(List("market","services")) then require("ar")
       case ("people"|"controls"|"secrets"|"models"|"audit") :: _ => ()
+      case "bookkeeping" :: _ if modules.nonEmpty => () // each side is shown only for a paid module
       case List("routes") if modules.nonEmpty => () // direction checked after decoding
       case ("bills"|"payments"|"runs"|"routes") :: _ => require("ap")
       case "templates" :: "payment_advice" :: _ => require("ap")

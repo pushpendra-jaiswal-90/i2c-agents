@@ -23,7 +23,7 @@ const apGroups = [
 ];
 const receivables = arGroups.flat();
 const payables = apGroups.flat();
-const settings = [["/controls", "Controls"], ["/integrations", "Integrations"], ["/people", "People"]];
+const settings = [["/controls", "Controls"], ["/bookkeeping", "Bookkeeping"], ["/integrations", "Integrations"], ["/people", "People"]];
 
 export default function TenantLayout({ children }) {
   const {tenant}=useParams();
@@ -40,7 +40,7 @@ function Company({tenant,children}) {
   const practice=section==="/practice" || (company.data?.product==="practice" && has("practice.work"));
   const ar=practice ? [["/practice","Fees and collections"]] : receivables;
   const matches=([path])=>section===path || (path && path!=="/ap" && section.startsWith(path+"/"));
-  const workspace=settings.filter(([path])=>path!=="/integrations" || arPaid);
+  const workspace=settings.filter(([path])=>(path!=="/integrations" || arPaid) && (path!=="/bookkeeping" || arPaid || apPaid));
   const active=settings.some(matches) ? workspace : payables.some(matches) ? payables : ar;
   const locked=active===payables ? !apPaid : active===ar || section==="/integrations" ? !arPaid : false;
   const groups=active===payables ? apGroups : active===receivables ? arGroups : active.map(tab=>[tab]);

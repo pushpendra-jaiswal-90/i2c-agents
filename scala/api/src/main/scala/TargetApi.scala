@@ -1,7 +1,7 @@
 package i2c.server
 
 import Api.HttpError
-import i2c.agents.{Connectors, Reasoner, Replies, Secrets, Audit, Credit, Deductions, EvalGate, Extraction, Forecast, Integrations, InvoiceQuality, Memory, ModelGateway, Platform, Policy,
+import i2c.agents.{Books, Connectors, Reasoner, Replies, Secrets, Audit, Credit, Deductions, EvalGate, Extraction, Forecast, Integrations, InvoiceQuality, Memory, ModelGateway, Platform, Policy,
   Practice, Roles, ToolError, Unapplied, Users, Db}
 import i2c.api.*
 import i2c.agents.longToJson
@@ -25,6 +25,9 @@ object TargetApi:
     case ("POST", List("cases", _, "investigate" | "adopt")) => Some(cashOperate)
     case ("GET", List("replies")) => Some(readPerm)
     case ("GET", List("integrations", "connectors")) | ("PUT", List("integrations", "connectors", _)) | ("POST", List("integrations", "connectors", _, "run" | "enable" | "disable")) => Some(platformAdmin)
+    case ("GET", List("bookkeeping")) => Some(readPerm)
+    case ("POST", List("bookkeeping", _, "sync" | "preview")) => Some(booksSync)
+    case ("POST", List("bookkeeping", _, "export")) => Some(booksPost)
     case ("GET", List("messages")) | ("GET", List("bureau")) => Some(readPerm)
     case ("POST", List("messages")) => Some(collectionsWork)
     case ("GET", List("secrets")) | ("PUT", List("secrets", _)) | ("DELETE", List("secrets", _)) => Some(platformAdmin)
@@ -129,6 +132,20 @@ object TargetApi:
         ok(Connectors.put(t, id, j("kind").str, j.obj.get("mode").map(_.str).getOrElse("sandbox"), j.obj.get("config").map(c => ujson.Obj.from(c.obj)).getOrElse(ujson.Obj()), user.name).json)
       case ("POST", List("integrations", "connectors", id, "run")) => ok(ujson.Obj("result" -> Connectors.run(t, id, user.name)))
       case ("POST", List("integrations", "connectors", id, verb)) => Connectors.setEnabled(t, id, verb == "enable", user.name); ok(ujson.Obj("ok" -> true))
+      // ---------- bookkeeping: Tally and MCSCA books against AR and AP ----------
+      case ("GET", List("bookkeeping")) => ok(Books.dashboard(t, Billing.current.modules))
+      case ("POST", List("bookkeeping", id, verb)) =>
+        val c = scala.util.Try(Connectors.get(t, id)).toOption.filter(c => Books.kinds(c.kind))
+          .getOrElse(throw HttpError(404, "unknown_connector", s"no bookkeeping connector $id"))
+        val modules = Billing.current.modules
+        val j = scala.util.Try(ujson.read(body)).toOption.collect { case o: ujson.Obj => o }.getOrElse(ujson.Obj())
+        val only = j.value.get("only").collect { case ujson.Arr(xs) => xs.flatMap(_.strOpt).toSet }.getOrElse(Set.empty[String])
+        verb match
+          case "sync" =>
+            if !c.enabled then throw HttpError(409, "connector_off", s"$id is switched off")
+            ok(ujson.Obj("result" -> Connectors.run(t, id, user.name)))
+          case "preview" => ok(Books.send(c, user.name, dryRun = true, only, modules))
+          case _ => ok(Books.send(c, user.name, dryRun = false, only, modules))
       case ("GET", List("messages")) =>
         ok(ujson.Arr.from(Db.use(db => Db.rows(db, "SELECT message_id, channel, coalesce(customer_id,''), recipient, mode, status, coalesce(detail,''), to_char(at,'YYYY-MM-DD HH24:MI') FROM outbound_messages WHERE tenant_id=? ORDER BY at DESC LIMIT 200", t)(r =>
           ujson.Obj("messageId" -> r.getString(1), "channel" -> r.getString(2), "customerId" -> r.getString(3), "recipient" -> r.getString(4), "mode" -> r.getString(5),
