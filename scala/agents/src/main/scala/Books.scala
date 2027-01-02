@@ -89,29 +89,51 @@ object Books:
         "byKind" -> ujson.Obj.from(ms.groupBy(_.kind).toList.sortBy(_._1).map((k, v) => k -> ujson.Num(v.size))),
         "skippedForeign" -> skippedForeign.getOrElse(side, 0))
 
+  /** Match i2c parties to book ledgers, in the order given: explicit map, then GSTIN, then name, then code. A ledger
+    * goes to one party only; `used` holds the ledgers already taken and is updated. */
+  def matchParties(people: List[OwnParty], books: List[Party], partyMap: Map[String, String],
+                   used: scala.collection.mutable.Set[String]): List[(OwnParty, Option[Party], String)] =
+    val byKey = books.map(p => p.key -> p).toMap
+    val byName = books.groupBy(p => normName(p.name)).collect { case (k, List(p)) => k -> p }
+    val byKeyNorm = books.groupBy(p => norm(p.key)).collect { case (k, List(p)) => k -> p }
+    val byGstin = books.flatMap(p => p.gstin.filter(_.nonEmpty).map(g => g.toUpperCase -> p)).groupBy(_._1).collect { case (k, List((_, p))) => k -> p }
+    people.map { p =>
+      val explicit = partyMap.get(p.id).flatMap(v => byKey.get(v).orElse(byName.get(normName(v))))
+      val (hit, how) = explicit.map(_ -> "map")
+        .orElse(p.gstin.filter(_.nonEmpty).flatMap(g => byGstin.get(g.toUpperCase)).map(_ -> "gstin"))
+        .orElse(byName.get(normName(p.name)).map(_ -> "name"))
+        .orElse(byKeyNorm.get(norm(p.id)).map(_ -> "code"))
+        .filterNot((b, _) => used(b.key)) match
+          case Some((b, how)) => (Some(b), how)
+          case None => (None, "none")
+      hit.foreach(b => used += b.key)
+      (p, hit, how)
+    }
+
+  /** The book ledger (key) of each party a voucher names. Parties with open items are matched first, exactly as
+    * `reconcile` matches them; then parties with nothing open any more (a customer or vendor paid in full) are matched
+    * to the ledgers left. Without the second pass a fully paid party has no ledger and its voucher names the i2c party. */
+  def ledgerKeys(open: List[OwnParty], others: List[OwnParty], snap: Snapshot, partyMap: Map[String, String]): Map[(String, String), String] =
+    sides.flatMap { side =>
+      val books = snap.parties.filter(_.side == side)
+      val used = scala.collection.mutable.Set.empty[String]
+      val first = open.filter(_.side == side).distinctBy(_.id).sortBy(_.name)
+      val seen = first.map(_.id).toSet
+      val rest = others.filter(p => p.side == side && !seen(p.id)).distinctBy(_.id).sortBy(_.name)
+      (matchParties(first, books, partyMap, used) ++ matchParties(rest, books, partyMap, used))
+        .flatMap((p, hit, _) => hit.map(b => (side, p.id) -> b.key))
+    }.toMap
+
   /** Match parties (explicit map, then GSTIN, then name), then bills within each matched pair by reference. */
   def reconcile(own: List[Own], ownParties: List[OwnParty], snap: Snapshot, partyMap: Map[String, String]): Recon =
     val rows = List.newBuilder[PartyRow]; val miss = List.newBuilder[Mismatch]
     for side <- sides do
       val books = snap.parties.filter(_.side == side)
-      val byKey = books.map(p => p.key -> p).toMap
-      val byName = books.groupBy(p => normName(p.name)).collect { case (k, List(p)) => k -> p }
-      val byKeyNorm = books.groupBy(p => norm(p.key)).collect { case (k, List(p)) => k -> p }
-      val byGstin = books.flatMap(p => p.gstin.filter(_.nonEmpty).map(g => g.toUpperCase -> p)).groupBy(_._1).collect { case (k, List((_, p))) => k -> p }
       val bookBills = snap.bills.filter(_.side == side).groupBy(_.party)
       val mine = own.filter(_.side == side).groupBy(_.partyId)
       val people = ownParties.filter(_.side == side).filter(p => mine.contains(p.id))
       val used = scala.collection.mutable.Set.empty[String]
-      for p <- people.sortBy(_.name) do
-        val explicit = partyMap.get(p.id).flatMap(v => byKey.get(v).orElse(byName.get(normName(v))))
-        val (hit, how) = explicit.map(_ -> "map")
-          .orElse(p.gstin.filter(_.nonEmpty).flatMap(g => byGstin.get(g.toUpperCase)).map(_ -> "gstin"))
-          .orElse(byName.get(normName(p.name)).map(_ -> "name"))
-          .orElse(byKeyNorm.get(norm(p.id)).map(_ -> "code"))
-          .filterNot((b, _) => used(b.key)) match
-            case Some((b, how)) => (Some(b), how)
-            case None => (None, "none")
-        hit.foreach(b => used += b.key)
+      for (p, hit, how) <- matchParties(people.sortBy(_.name), books, partyMap, used) do
         val items = mine(p.id)
         val bills = hit.map(b => bookBills.getOrElse(b.key, Nil)).getOrElse(Nil)
         rows += PartyRow(side, Some(p.id), Some(p.name), hit.map(_.key), hit.map(_.name), how, items.map(_.open).sum, bills.map(_.open).sum,
@@ -146,9 +168,44 @@ object Books:
                            narration: String, lines: List[Line]):
     def amount: Long = lines.filter(_.amount > 0).map(_.amount).sum
     def balanced: Boolean = lines.map(_.amount).sum == 0
-    /** One entry per ledger, as Tally expects. */
-    def merged: List[Line] = lines.groupBy(_.ledger).toList.map((l, ls) => Line(ls.head.role, l, ls.map(_.amount).sum, ls.flatMap(_.allocs)))
+    /** One entry per ledger and side, as Tally expects. Debits and credits to the same ledger stay apart: a journal
+      * that moves a party's money from On Account to an invoice debits and credits the one party ledger. */
+    def merged: List[Line] = lines.groupBy(l => (l.ledger, l.amount < 0)).toList.map { case ((l, _), ls) => Line(ls.head.role, l, ls.map(_.amount).sum, ls.flatMap(_.allocs)) }
       .sortBy(l => (if l.amount < 0 then 0 else 1, l.ledger)).filter(_.amount != 0)
+
+  /** Unapplied.reapply posts held cash to an invoice as payment reference `<held ref>~R<n>`. */
+  private val reappliedRef = "^(.+)~R[0-9]+$".r
+  def reappliedFrom(paymentRef: String): Option[String] = paymentRef match
+    case reappliedRef(held) => Some(held)
+    case _ => None
+
+  /** Cash held on account, applied to invoices later. The bank had the money when it was first received (that receipt
+    * credited it to the party On Account), so this is a Journal: the party is debited On Account and credited against
+    * each invoice. No bank line, or the bank would count the same cash twice.
+    * apps: (invoice, party ledger, applied, deduction). */
+  def reapplyJournal(id: String, paymentRef: String, held: String, day: LocalDate, currency: String,
+                     apps: List[(String, String, Long, Long)], deductionsLedger: String): Voucher =
+    val lines = apps.flatMap { (inv, led, applied, ded) =>
+      List(Line("party", led, applied, List(Alloc(held, applied, "On Account"))), Line("party", led, -(applied + ded), List(Alloc(inv, -(applied + ded), "Agst Ref")))) ++
+        (if ded != 0 then List(Line("deductions", deductionsLedger, ded)) else Nil)
+    }
+    Voucher("ar", id, "Journal", id.take(40), day, apps.headOption.map(_._2).getOrElse(""), currency,
+      s"i2c reapplied $held to ${apps.map(_._1).distinct.mkString(", ")} ($paymentRef)", lines)
+
+  /** The first day whose receipts and payments become vouchers. There is no default: a first Send would otherwise turn
+    * the whole posting history into vouchers, most of them booked in the books by hand already. ISO dates only. */
+  def exportFrom(c: Connectors.Connector): LocalDate =
+    val s = c.str("export_from").getOrElse(throw ToolError("connector_config",
+      s"${c.id} needs export_from (yyyy-mm-dd): the first day whose receipts and payments go into the books"))
+    Try(LocalDate.parse(s.trim)).getOrElse(throw ToolError("connector_config", s"${c.id}: export_from '$s' is not a date (yyyy-mm-dd)"))
+
+  /** The Tally company to read and write. TallyPrime's XML server answers for whichever company is open on that PC when
+    * the request names none, so live mode requires it: vouchers must never land in another company's books. */
+  def tallyCompany(c: Connectors.Connector): Option[String] =
+    val co = c.str("company")
+    if c.mode == "live" && co.isEmpty then
+      throw ToolError("connector_config", s"${c.id}: live Tally needs company, the company name exactly as Tally shows it")
+    co
 
   val defaultLedgers = Map("bank" -> "Bank Account", "tds_receivable" -> "TDS Receivable", "tds_payable" -> "TDS Payable",
     "deductions" -> "Discount Allowed", "bank_charges" -> "Bank Charges")
@@ -406,7 +463,7 @@ object Books:
       new String(bytes, java.nio.charset.StandardCharsets.UTF_16) else new String(bytes, UTF_8)
 
   private def readTally(c: Connectors.Connector): Snapshot =
-    val company = c.str("company")
+    val company = tallyCompany(c)
     val debtors = listCfg(c, "debtor_groups", List("Sundry Debtors")).toSet
     val creditors = listCfg(c, "creditor_groups", List("Sundry Creditors")).toSet
     val (g, l, b) =
@@ -473,18 +530,14 @@ object Books:
     Platform.migrate()
     val tenant = c.tenant
     val base = baseCurrency(tenant)
-    val from = c.str("export_from").flatMap(date).getOrElse(LocalDate.of(2000, 1, 1))
+    val from = exportFrom(c)
     val ledgers: Map[String, String] = defaultLedgers ++ c.config.value.get("ledgers").collect { case o: ujson.Obj => o.value.collect { case (k, ujson.Str(v)) => k -> v }.toMap }
       .getOrElse(Map.empty[String, String])
     val snap = stored(tenant, c.id)
-    val known = snap.parties.map(_.key).toSet ++ snap.parties.map(_.name).toSet
+    val keep = snap.copy(parties = snap.parties.filter(p => modules(p.side)), bills = snap.bills.filter(b => modules(b.side)))
+    // MCSCA vouchers carry the account code (accd); Tally vouchers the ledger name
+    val known = if c.kind == "tally" then snap.parties.map(_.key).toSet ++ snap.parties.map(_.name).toSet else snap.parties.map(_.key).toSet
     val map = partyMap(c)
-    val recon = reconcileNow(c, modules)
-    val matched = recon.parties.flatMap(r => for id <- r.i2cId; k <- r.bookKey yield (r.side, id) -> k).toMap
-    val bookName = snap.parties.map(p => p.key -> p.name).toMap
-    def ledgerFor(side: String, id: String, name: String): String =
-      val key = matched.get(side -> id).orElse(map.get(id)).getOrElse(name)
-      if c.kind == "tally" then bookName.getOrElse(key, key) else key
     val sent = q("SELECT side || ':' || source_id FROM book_vouchers WHERE tenant_id=? AND connector_id=? AND status IN ('sent','file')", tenant, c.id)(_.getString(1)).toSet
     val frozen = Policy.frozen(Policy.get(tenant))
     def check(v: Voucher, parties: List[String]): Planned =
@@ -492,55 +545,76 @@ object Books:
       if !v.balanced then p += s"does not balance (off by ${rupees(v.lines.map(_.amount).sum)})"
       if v.currency != base then p += s"${v.currency} receipt: post foreign-currency vouchers by hand"
       if frozen then p += "the period is frozen"
-      if c.kind == "tally" && snap.parties.nonEmpty then
+      if snap.parties.nonEmpty then
         for l <- parties.distinct if l.nonEmpty && !known(l) do p += s"no ledger '$l' in the books"
       if snap.parties.isEmpty then p += "sync the books first"
       if v.partyLedger.isEmpty then p += "no party on this voucher"
       Planned(v, p.result())
 
-    val ar = if !modules("ar") then Nil else
-      val posts = q("SELECT posting_id, payment_ref, currency, total_cents, created_at::date FROM postings WHERE tenant_id=? AND created_at::date >= ? ORDER BY created_at, posting_id",
+    // (invoice, customer id, customer name, customer GSTIN, applied, deduction)
+    type App = (String, String, String, Option[String], Long, Long)
+    val posts: List[((String, String, String, Long, LocalDate), List[App])] = if !modules("ar") then Nil else
+      q("SELECT posting_id, payment_ref, currency, total_cents, created_at::date FROM postings WHERE tenant_id=? AND created_at::date >= ? ORDER BY created_at, posting_id",
         tenant, from)(r => (r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getDate(5).toLocalDate)).filterNot(p => sent(s"ar:${p._1}"))
-      posts.map { (id, ref, ccy, total, day) =>
-        val apps = q("""SELECT a.invoice_id, i.customer_id, c.name, a.applied_cents, a.deduction_cents FROM applications a JOIN invoices i USING (invoice_id)
-                        JOIN customers c ON c.customer_id = i.customer_id WHERE a.posting_id=? ORDER BY a.id""", id)(r =>
-          (r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5)))
-        val tds = q("SELECT coalesce(sum(amount_cents),0) FROM tds_receivable WHERE tenant_id=? AND payment_ref=?", tenant, ref)(_.getLong(1)).head
-        val chg = q("SELECT coalesce(sum(amount_cents),0) FROM bank_charges WHERE tenant_id=? AND payment_ref=?", tenant, ref)(_.getLong(1)).head
-        val held = q("SELECT coalesce(sum(amount_cents),0) FROM on_account WHERE tenant_id=? AND payment_ref=? AND kind='held'", tenant, ref)(_.getLong(1)).head
-        val customers = apps.map(a => ledgerFor("ar", a._2, a._3))
-        val party = customers.headOption.getOrElse("")
-        val lines = List.newBuilder[Line]
-        // the same arithmetic as the SAP journal: bank gets the cash, each invoice is cleared by what it closed
-        lines += Line("bank", ledgers("bank"), total + held)
-        for ((inv, _, _, applied, ded), led) <- apps.zip(customers) do lines += Line("party", led, -(applied + ded), List(Alloc(inv, -(applied + ded), "Agst Ref")))
-        val dedPart = apps.map(_._5).sum - tds
-        if tds > 0 then lines += Line("tds_receivable", ledgers("tds_receivable"), tds)
-        if dedPart > 0 then lines += Line("deductions", ledgers("deductions"), dedPart)
-        if chg > 0 then
-          lines += Line("bank_charges", ledgers("bank_charges"), chg)
-          lines += Line("party", party, -chg, List(Alloc(apps.headOption.map(_._1).getOrElse(ref), -chg, "Agst Ref")))
-        if held > 0 then lines += Line("party", party, -held, List(Alloc(ref, -held, "On Account")))
-        check(Voucher("ar", id, "Receipt", id.take(40), day, party, ccy, s"i2c receipt $ref", lines.result()), customers)
-      }
-    val ap = if !modules("ap") then Nil else
-      val pays = q("""SELECT p.payment_id, p.vendor_id, v.name, p.currency, p.amount_cents, coalesce(p.bank_ref,''), coalesce(r.released_at, r.created_at)::date
-                      FROM payments p JOIN vendors v USING (vendor_id) JOIN payment_runs r USING (run_id)
-                      WHERE p.tenant_id=? AND p.status='settled' AND coalesce(r.released_at, r.created_at)::date >= ? ORDER BY p.payment_id""", tenant, from)(r =>
-        (r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getLong(5), r.getString(6), r.getDate(7).toLocalDate)).filterNot(p => sent(s"ap:${p._1}"))
-      pays.map { (id, vendor, name, ccy, amount, bankRef, day) =>
-        val lines0 = q("""SELECT b.vendor_bill_no, l.gross_cents, l.tds_cents, l.other_deductions_cents, l.paid_cents FROM payment_lines l JOIN bills b USING (bill_id)
-                          WHERE l.payment_id=? ORDER BY b.vendor_bill_no""", id)(r => (r.getString(1), r.getLong(2), r.getLong(3), r.getLong(4), r.getLong(5)))
-        val led = ledgerFor("ap", vendor, name)
-        val tds = lines0.map(_._3).sum
-        val other = lines0.map(_._4).sum
-        val lines = List.newBuilder[Line]
-        for (no, gross, t, o, paid) <- lines0 do lines += Line("party", led, paid + t + o, List(Alloc(no, paid + t + o, "Agst Ref")))
-        lines += Line("bank", ledgers("bank"), -amount)
-        if tds > 0 then lines += Line("tds_payable", ledgers("tds_payable"), -tds)
-        if other > 0 then lines += Line("deductions", ledgers("deductions"), -other)
-        check(Voucher("ap", id, "Payment", id.take(40), day, led, ccy, s"i2c payment $id${if bankRef.nonEmpty then s" UTR $bankRef" else ""}", lines.result()), List(led))
-      }
+        .map(p => p -> q("""SELECT a.invoice_id, i.customer_id, c.name, c.gstin, a.applied_cents, a.deduction_cents FROM applications a JOIN invoices i USING (invoice_id)
+                            JOIN customers c ON c.customer_id = i.customer_id WHERE a.posting_id=? ORDER BY a.id""", p._1)(r =>
+          (r.getString(1), r.getString(2), r.getString(3), Option(r.getString(4)), r.getLong(5), r.getLong(6))))
+    // (bill no, gross, tds, other deductions, paid)
+    type PayLine = (String, Long, Long, Long, Long)
+    val pays: List[((String, String, String, Option[String], String, Long, String, LocalDate), List[PayLine])] = if !modules("ap") then Nil else
+      q("""SELECT p.payment_id, p.vendor_id, v.name, v.gstin, p.currency, p.amount_cents, coalesce(p.bank_ref,''), coalesce(r.released_at, r.created_at)::date
+           FROM payments p JOIN vendors v USING (vendor_id) JOIN payment_runs r USING (run_id)
+           WHERE p.tenant_id=? AND p.status='settled' AND coalesce(r.released_at, r.created_at)::date >= ? ORDER BY p.payment_id""", tenant, from)(r =>
+        (r.getString(1), r.getString(2), r.getString(3), Option(r.getString(4)), r.getString(5), r.getLong(6), r.getString(7), r.getDate(8).toLocalDate))
+        .filterNot(p => sent(s"ap:${p._1}"))
+        .map(p => p -> q("""SELECT b.vendor_bill_no, l.gross_cents, l.tds_cents, l.other_deductions_cents, l.paid_cents FROM payment_lines l JOIN bills b USING (bill_id)
+                            WHERE l.payment_id=? ORDER BY b.vendor_bill_no""", p._1)(r => (r.getString(1), r.getLong(2), r.getLong(3), r.getLong(4), r.getLong(5))))
+
+    // every party a voucher names takes part in matching, not only those with open items
+    val (_, openParties, _) = own(tenant, modules)
+    val named = posts.flatMap(_._2.map(a => OwnParty("ar", a._2, a._3, a._4))) ++ pays.map(p => OwnParty("ap", p._1._2, p._1._3, p._1._4))
+    val matched = ledgerKeys(openParties, named, keep, map)
+    val bookName = snap.parties.map(p => p.key -> p.name).toMap
+    def ledgerFor(side: String, id: String, name: String): String =
+      val key = matched.get(side -> id).orElse(map.get(id)).getOrElse(name)
+      if c.kind == "tally" then bookName.getOrElse(key, key) else key
+
+    val ar = posts.map { case ((id, ref, ccy, total, day), apps) =>
+      val customers = apps.map(a => ledgerFor("ar", a._2, a._3))
+      val party = customers.headOption.getOrElse("")
+      val reapplied = reappliedFrom(ref).filter(h =>
+        q("SELECT count(*) FROM on_account WHERE tenant_id=? AND payment_ref=? AND kind='reapplied'", tenant, h)(_.getLong(1)).head > 0)
+      reapplied match
+        case Some(h) =>
+          check(reapplyJournal(id, ref, h, day, ccy, apps.zip(customers).map((a, led) => (a._1, led, a._5, a._6)), ledgers("deductions")), customers)
+        case None =>
+          val tds = q("SELECT coalesce(sum(amount_cents),0) FROM tds_receivable WHERE tenant_id=? AND payment_ref=?", tenant, ref)(_.getLong(1)).head
+          val chg = q("SELECT coalesce(sum(amount_cents),0) FROM bank_charges WHERE tenant_id=? AND payment_ref=?", tenant, ref)(_.getLong(1)).head
+          val held = q("SELECT coalesce(sum(amount_cents),0) FROM on_account WHERE tenant_id=? AND payment_ref=? AND kind='held'", tenant, ref)(_.getLong(1)).head
+          val lines = List.newBuilder[Line]
+          // the same arithmetic as the SAP journal: bank gets the cash, each invoice is cleared by what it closed
+          lines += Line("bank", ledgers("bank"), total + held)
+          for ((inv, _, _, _, applied, ded), led) <- apps.zip(customers) do lines += Line("party", led, -(applied + ded), List(Alloc(inv, -(applied + ded), "Agst Ref")))
+          val dedPart = apps.map(_._6).sum - tds
+          if tds > 0 then lines += Line("tds_receivable", ledgers("tds_receivable"), tds)
+          if dedPart > 0 then lines += Line("deductions", ledgers("deductions"), dedPart)
+          if chg > 0 then
+            lines += Line("bank_charges", ledgers("bank_charges"), chg)
+            lines += Line("party", party, -chg, List(Alloc(apps.headOption.map(_._1).getOrElse(ref), -chg, "Agst Ref")))
+          if held > 0 then lines += Line("party", party, -held, List(Alloc(ref, -held, "On Account")))
+          check(Voucher("ar", id, "Receipt", id.take(40), day, party, ccy, s"i2c receipt $ref", lines.result()), customers)
+    }
+    val ap = pays.map { case ((id, vendor, name, _, ccy, amount, bankRef, day), lines0) =>
+      val led = ledgerFor("ap", vendor, name)
+      val tds = lines0.map(_._3).sum
+      val other = lines0.map(_._4).sum
+      val lines = List.newBuilder[Line]
+      for (no, gross, t, o, paid) <- lines0 do lines += Line("party", led, paid + t + o, List(Alloc(no, paid + t + o, "Agst Ref")))
+      lines += Line("bank", ledgers("bank"), -amount)
+      if tds > 0 then lines += Line("tds_payable", ledgers("tds_payable"), -tds)
+      if other > 0 then lines += Line("deductions", ledgers("deductions"), -other)
+      check(Voucher("ap", id, "Payment", id.take(40), day, led, ccy, s"i2c payment $id${if bankRef.nonEmpty then s" UTR $bankRef" else ""}", lines.result()), List(led))
+    }
     ar ++ ap
 
   def plannedJson(p: Planned): ujson.Obj = ujson.Obj("side" -> p.v.side, "sourceId" -> p.v.sourceId, "type" -> p.v.vtype, "number" -> p.v.number,
@@ -553,10 +627,11 @@ object Books:
   def send(c: Connectors.Connector, by: String, dryRun: Boolean, only: Set[String] = Set.empty, modules: Set[String] = Subscriptions.active()): ujson.Obj =
     Platform.migrate()
     if !c.enabled then throw ToolError("connector_off", s"${c.id} is switched off")
+    val company = if c.kind == "tally" then tallyCompany(c) else None
     val all = pending(c, modules).filter(p => only.isEmpty || only(s"${p.v.side}:${p.v.sourceId}"))
     val (ready, blocked) = all.partition(_.problems.isEmpty)
     val preview = c.kind match
-      case "tally" => Tally.importEnvelope(ready.take(20).map(p => Tally.voucherXml(p.v, c.tenant)), c.str("company"))
+      case "tally" => Tally.importEnvelope(ready.take(20).map(p => Tally.voucherXml(p.v, c.tenant)), company)
       case _ => (Mcs.voucherHeader :: ready.take(20).flatMap(p => mcsRows(c, p.v))).mkString("\n")
     if dryRun then
       Audit.log(c.tenant, by, "books.export_previewed", c.id, ujson.Obj("ready" -> ready.size, "blocked" -> blocked.size))
@@ -572,7 +647,7 @@ object Books:
     if ready.nonEmpty then
       if c.kind == "tally" && c.mode == "live" then
         for p <- ready do
-          val res = Try(Tally.parseImport(tallyPost(c, Tally.importEnvelope(List(Tally.voucherXml(p.v, c.tenant)), c.str("company")))))
+          val res = Try(Tally.parseImport(tallyPost(c, Tally.importEnvelope(List(Tally.voucherXml(p.v, c.tenant)), company))))
           res match
             case scala.util.Success(r) if r.errors == 0 && (r.created + r.altered) > 0 => record(p, "sent", s"created ${r.created}, altered ${r.altered}"); sent += 1
             case scala.util.Success(r) => record(p, "failed", (s"Tally: ${r.errors} error(s)" :: r.messages).mkString("; ")); failed += 1
@@ -580,7 +655,7 @@ object Books:
       else
         val out = dir("outbox", c.tenant, "books", c.id)
         val (name, body) = c.kind match
-          case "tally" => (s"TALLY-VOUCHERS-${c.tenant}-$stamp.xml", Tally.importEnvelope(ready.map(p => Tally.voucherXml(p.v, c.tenant)), c.str("company")))
+          case "tally" => (s"TALLY-VOUCHERS-${c.tenant}-$stamp.xml", Tally.importEnvelope(ready.map(p => Tally.voucherXml(p.v, c.tenant)), company))
           case _ => (s"MCS-VOUCHERS-${c.tenant}-$stamp.csv", (Mcs.voucherHeader :: ready.flatMap(p => mcsRows(c, p.v))).mkString("\n") + "\n")
         Files.writeString(out.resolve(name), body, UTF_8)
         ready.foreach(p => record(p, "file", s"written to $name"))
@@ -594,7 +669,8 @@ object Books:
   private def mcsRows(c: Connectors.Connector, v: Voucher): List[String] =
     val codes: Map[String, String] = c.config.value.get("account_codes").collect { case o: ujson.Obj => o.value.collect { case (k, ujson.Str(x)) => k -> x }.toMap }
       .getOrElse(Map.empty[String, String])
-    Mcs.voucherRows(v, c.str("company").getOrElse(""), c.str("year").getOrElse(""), c.str(if v.side == "ar" then "receipt_book" else "payment_book").getOrElse("BANK"), codes)
+    Mcs.voucherRows(v, c.str("company").getOrElse(""), c.str("year").getOrElse(""),
+      if v.vtype == "Journal" then c.str("journal_book").getOrElse("JRNL") else c.str(if v.side == "ar" then "receipt_book" else "payment_book").getOrElse("BANK"), codes)
 
   // ---------- dashboard ----------
   def dashboard(tenant: String, modules: Set[String]): ujson.Obj =
@@ -604,7 +680,11 @@ object Books:
     val books = cs.map { c =>
       val synced = q("SELECT count(*) FROM book_syncs WHERE tenant_id=? AND connector_id=? AND status='ok'", tenant, c.id)(_.getLong(1)).head > 0
       val r = if synced then Some(reconcileNow(c, modules)) else None
-      val plan = if synced then Try(pending(c, modules)).getOrElse(Nil) else Nil
+      val planned = if synced then Try(pending(c, modules)) else scala.util.Success(Nil)
+      val plan = planned.getOrElse(Nil)
+      // why nothing can be exported (no export_from, live Tally without a company), shown instead of an empty list
+      val exportError = planned.failed.toOption.orElse(if c.kind == "tally" then Try(tallyCompany(c)).failed.toOption else None)
+        .map { case e: ToolError => e.message; case e => Option(e.getMessage).getOrElse(e.getClass.getSimpleName) }
       val syncs = q("""SELECT to_char(started_at,'YYYY-MM-DD HH24:MI'), to_char(finished_at,'YYYY-MM-DD HH24:MI'), status, mode, parties, bills, ar_difference_cents,
                        ap_difference_cents, mismatches, coalesce(detail,''), by_actor FROM book_syncs WHERE tenant_id=? AND connector_id=? ORDER BY id DESC LIMIT 12""", tenant, c.id)(r =>
         ujson.Obj("startedAt" -> r.getString(1), "finishedAt" -> r.getString(2), "status" -> r.getString(3), "mode" -> r.getString(4), "parties" -> r.getInt(5),
@@ -633,7 +713,11 @@ object Books:
         "mismatchesTotal" -> r.map(_.mismatches.size).getOrElse(0),
         "exports" -> ujson.Obj("ready" -> ready.size, "readyCents" -> ready.map(_.v.amount).sum, "blocked" -> blocked.size,
           "byStatus" -> ujson.Obj.from(counts.toList), "blockedItems" -> ujson.Arr.from(blocked.take(50).map(plannedJson)),
-          "readyItems" -> ujson.Arr.from(ready.take(50).map(plannedJson))),
+          "readyItems" -> ujson.Arr.from(ready.take(50).map(plannedJson)),
+          // what Send sends: exactly the vouchers counted on the page, not whatever is pending when the click arrives
+          "readyIds" -> ujson.Arr.from(ready.map(p => ujson.Str(s"${p.v.side}:${p.v.sourceId}"))),
+          "exportFrom" -> c.str("export_from").map(ujson.Str(_)).getOrElse(ujson.Null),
+          "error" -> exportError.map(ujson.Str(_)).getOrElse(ujson.Null)),
         "syncs" -> ujson.Arr.from(syncs), "vouchers" -> ujson.Arr.from(vouchers))
     }
     ujson.Obj("tenant" -> tenant, "baseCurrency" -> base, "modules" -> ujson.Arr.from(sides.filter(modules).map(ujson.Str(_))), "books" -> ujson.Arr.from(books))

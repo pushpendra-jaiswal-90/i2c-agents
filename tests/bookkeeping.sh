@@ -2,6 +2,8 @@
 # Bookkeeping connectors end to end: the API against a Tally stand-in (tests/mock-tally.mjs), MariaDB holding MCSCA's
 # tables (tests/mcs-fixture.sql) and sandbox books. Checks reconciliation numbers, permissions, voucher export to Tally
 # (and that Tally's bills settle and the next sync agrees), the MCSCA voucher file, and that nothing is sent twice.
+# Also: paid-up parties get their book ledger, reapplied cash is a Journal with no bank line, nothing is exported
+# without export_from (and nothing before it), Send sends only the vouchers named, live Tally needs its company.
 # Run from the repository root after `cd scala && sbt api/compile`. Needs Docker and Node.
 set -eu
 tmp=$(mktemp -d)
@@ -37,8 +39,11 @@ INSERT INTO invoices(invoice_id,tenant_id,customer_id,currency,amount_cents,taxa
   ('INV-USD','books','C2','USD',100000,100000,100000,'2026-12-03','2027-01-02');
 INSERT INTO postings(posting_id,tenant_id,payment_ref,idempotency_key,currency,total_cents) VALUES ('P1','books','UTR-P1','k1','INR',1000000),('P2','books','UTR-P2','k2','INR',2970000);
 INSERT INTO applications(posting_id,invoice_id,applied_cents,deduction_cents) VALUES ('P1','INV-102',1000000,0),('P2','INV-105',2970000,30000);
+-- booked before export_from (by hand, before i2c exported anything): never becomes a voucher
+INSERT INTO postings(posting_id,tenant_id,payment_ref,idempotency_key,currency,total_cents,created_at) VALUES ('P0','books','UTR-P0','k0','INR',100000,'2026-11-15');
+INSERT INTO applications(posting_id,invoice_id,applied_cents,deduction_cents) VALUES ('P0','INV-101',100000,0);
 INSERT INTO tds_receivable(tenant_id,payment_ref,invoice_id,customer_id,amount_cents,rate_code) VALUES ('books','UTR-P2','INV-105','C1',30000,'194Q');
-INSERT INTO vendors(vendor_id,tenant_id,name,country,currency) VALUES ('V1','books','Steel Supply Co','IN','INR'),('V2','books','Office Mart','IN','INR');
+INSERT INTO vendors(vendor_id,tenant_id,name,country,currency) VALUES ('V1','books','Steel Supply Co','IN','INR'),('V2','books','Office Mart Private Limited','IN','INR');
 INSERT INTO bills(bill_id,tenant_id,vendor_id,vendor_bill_no,bill_date,due_date,currency,gross_cents,taxable_cents,open_cents,status) VALUES
   ('B1','books','V1','SS/77','2026-12-03','2027-01-02','INR',8000000,8000000,8000000,'approved'),
   ('B2','books','V2','OM-9','2026-12-04','2027-01-03','INR',1000000,1000000,0,'paid');
@@ -84,8 +89,12 @@ check 409 "${M[@]}" -X PUT -d '{"kind":"mcs","mode":"live","config":{"host":"h",
 grep -q secret_in_config "$tmp/body" || fail "credential accepted in connector config"
 check 409 "${M[@]}" -X PUT -d '{"kind":"mcs","mode":"live","config":{"host":"h"}}' "$base/t/books/integrations/connectors/mcs-bad"
 check 200 "${M[@]}" -X PUT -d "{\"value\":\"$rpw\"}" "$base/t/books/secrets/mcs.db.password"
-check 200 "${M[@]}" -X PUT -d "{\"kind\":\"tally\",\"mode\":\"live\",\"config\":{\"url\":\"http://127.0.0.1:$tport\",\"company\":\"Books Test\",\"ledgers\":{\"bank\":\"HDFC Bank\"}}}" "$base/t/books/integrations/connectors/tally"
-check 200 "${M[@]}" -X PUT -d "{\"kind\":\"mcs\",\"mode\":\"live\",\"config\":{\"host\":\"127.0.0.1\",\"port\":\"$mport\",\"database\":\"mcsca\",\"user\":\"i2c_ro\",\"password_secret\":\"mcs.db.password\",\"company\":\"01\",\"year\":\"2026\",\"sales_books\":[\"SALE\"],\"purchase_books\":[\"PURC\"],\"debtor_groups\":[\"SD\"],\"creditor_groups\":[\"SC\"],\"receipt_book\":\"BANK\",\"payment_book\":\"BANK\",\"account_codes\":{\"Bank Account\":\"B001\"}}}" "$base/t/books/integrations/connectors/mcs"
+# live Tally needs its company: without one, Tally reads and books into whichever company is open on that PC
+check 409 "${M[@]}" -X PUT -d "{\"kind\":\"tally\",\"mode\":\"live\",\"config\":{\"url\":\"http://127.0.0.1:$tport\"}}" "$base/t/books/integrations/connectors/tally"
+grep -q "live Tally needs company" "$tmp/body" || fail "live Tally accepted without a company"
+check 409 "${M[@]}" -X PUT -d '{"kind":"tally","mode":"sandbox","config":{"export_from":"01/12/2026"}}' "$base/t/books/integrations/connectors/tally"
+check 200 "${M[@]}" -X PUT -d "{\"kind\":\"tally\",\"mode\":\"live\",\"config\":{\"url\":\"http://127.0.0.1:$tport\",\"company\":\"Books Test\",\"export_from\":\"2026-12-01\",\"ledgers\":{\"bank\":\"HDFC Bank\"}}}" "$base/t/books/integrations/connectors/tally"
+check 200 "${M[@]}" -X PUT -d "{\"kind\":\"mcs\",\"mode\":\"live\",\"config\":{\"host\":\"127.0.0.1\",\"port\":\"$mport\",\"database\":\"mcsca\",\"user\":\"i2c_ro\",\"password_secret\":\"mcs.db.password\",\"company\":\"01\",\"year\":\"2026\",\"export_from\":\"2026-12-01\",\"sales_books\":[\"SALE\"],\"purchase_books\":[\"PURC\"],\"debtor_groups\":[\"SD\"],\"creditor_groups\":[\"SC\"],\"receipt_book\":\"BANK\",\"payment_book\":\"BANK\",\"account_codes\":{\"Bank Account\":\"B001\"}}}" "$base/t/books/integrations/connectors/mcs"
 check 200 "${M[@]}" -X PUT -d '{"kind":"tally","mode":"sandbox","config":{}}' "$base/t/books/integrations/connectors/tally-sample"
 
 # permissions: a viewer cannot sync, an operator can sync but not send vouchers; another company's books are not reachable
@@ -115,7 +124,10 @@ expect "d.dryRun" true
 grep -q 'REMOTEID=\\"i2c:books:ar:P1\\"' "$tmp/body" || fail "preview has no Tally voucher XML"
 curl -fs "http://127.0.0.1:$tport/__vouchers" | grep -q '^\[\]$' || fail "preview reached Tally"
 check 403 "${O[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/tally/export"
-check 200 "${M[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/tally/export"
+check 200 "${V[@]}" "$base/t/books/bookkeeping"
+ids=$(q "$T.exports.readyIds")
+[ "$ids" = '["ar:P1","ar:P2","ap:PAY1"]' ] || fail "readyIds: $ids"
+check 200 "${M[@]}" -X POST -d "{\"only\":$ids}" "$base/t/books/bookkeeping/tally/export"
 expect "d.sent" 3
 expect "d.failed" 0
 curl -fs "http://127.0.0.1:$tport/__vouchers" > "$tmp/body"
@@ -140,22 +152,53 @@ check 200 "${V[@]}" "$base/t/books/bookkeeping"
 expect "$T.exports.blocked" 1
 expect "$T.exports.blockedItems[0].problems.join()" "no ledger 'New Shop' in the books"
 
+# cash held on account and reapplied later (posting UTR-OLD~R1) is a Journal with no bank line: the bank had it already
+sql -c "INSERT INTO on_account(tenant_id,payment_ref,customer_id,currency,amount_cents,kind,by_whom) VALUES ('books','UTR-OLD','C1','INR',500000,'held','test')"
+sql -c "INSERT INTO on_account(tenant_id,payment_ref,customer_id,currency,amount_cents,kind,invoice_id,by_whom) VALUES ('books','UTR-OLD','C1','INR',-500000,'reapplied','INV-101','test')"
+sql -c "INSERT INTO postings(posting_id,tenant_id,payment_ref,idempotency_key,currency,total_cents) VALUES ('P4','books','UTR-OLD~R1','k4','INR',500000)"
+sql -c "INSERT INTO applications(posting_id,invoice_id,applied_cents,deduction_cents) VALUES ('P4','INV-101',500000,0)"
+# and an ordinary receipt that arrives after the page was loaded
+sql -c "INSERT INTO postings(posting_id,tenant_id,payment_ref,idempotency_key,currency,total_cents) VALUES ('P5','books','UTR-P5','k5','INR',100000)"
+sql -c "INSERT INTO applications(posting_id,invoice_id,applied_cents,deduction_cents) VALUES ('P5','INV-103',100000,0)"
+check 200 "${V[@]}" "$base/t/books/bookkeeping"
+expect "$T.exports.readyItems.map(v=>v.sourceId+':'+v.type).sort().join()" "P4:Journal,P5:Receipt"
+expect "$T.exports.readyItems.find(v=>v.sourceId==='P4').lines.map(l=>l.ledger+'='+l.debitCents+'/'+l.creditCents).sort().join()" "Kirana King Private Limited=0/500000,Kirana King Private Limited=500000/0"
+# Send names what it sends: P5 was not confirmed, so it stays pending
+check 200 "${M[@]}" -X POST -d '{"only":["ar:P4"]}' "$base/t/books/bookkeeping/tally/export"
+expect "d.sent" 1
+curl -fs "http://127.0.0.1:$tport/__vouchers" > "$tmp/body"
+expect "d.find(v=>v.id.endsWith(':P4')).type" "Journal"
+expect "d.find(v=>v.id.endsWith(':P4')).entries.map(e=>e.ledger+'='+e.amount+':'+e.bills.map(b=>b.type+' '+b.name).join()).sort().join()" "Kirana King Private Limited=-500000:On Account UTR-OLD,Kirana King Private Limited=500000:Agst Ref INV-101"
+check 200 "${V[@]}" "$base/t/books/bookkeeping"
+expect "$T.exports.readyItems.map(v=>v.sourceId).join()" "P5"
+
 # MCSCA, live: MySQL tables read with a read-only account; the right company and year only
 check 200 "${O[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/mcs/sync"
 check 200 "${V[@]}" "$base/t/books/bookkeeping"
 C=$(book mcs)
-expect "$C.connector.lastResult.startsWith('live: 3 parties, 4 outstanding bills read')" true
+expect "$C.connector.lastResult.startsWith('live: 4 parties, 4 outstanding bills read')" true
 expect "$C.summary.ar.difference" 500000
 expect "$C.summary.ar.partiesMatched" 2
 expect "$C.summary.ap.difference" 0
 expect "$C.mismatches.map(m=>m.side+':'+m.kind+':'+m.party).sort().join()" "ar:party_not_in_books:New Shop"
 expect "$C.parties.find(p=>p.i2cId==='C1').bookKey" D001
+# New Shop has no account in MCSCA: its voucher is held back, not written with the i2c name as the account code
+expect "$C.exports.blockedItems.map(v=>v.sourceId+':'+v.problems.join()).join()" "P3:no ledger 'New Shop' in the books"
 check 200 "${M[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/mcs/export"
-expect "d.sent" 4
+expect "d.sent" 5
+expect "d.blocked" 1
 f=$(ls "$DATA_DIR"/outbox/books/books/mcs/MCS-VOUCHERS-books-*.csv)
 head -1 "$f" | grep -qx "cocd,coyr,bkcd,trdt,vono,crdr,accd,acname,amnt,refr,narration" || fail "MCS voucher file header"
 grep -q "^01,2026,BANK,.*,P2,C,D001,D001,30000.00,INV-105," "$f" || { cat "$f"; fail "MCS receipt row"; }
 grep -q "^01,2026,BANK,.*,P1,D,B001,Bank Account,10000.00,," "$f" || { cat "$f"; fail "MCS bank row with account code"; }
+# Office Mart is paid in full in i2c; the voucher still carries its MCSCA account code, not the i2c name
+grep -q "^01,2026,BANK,.*,PAY1,D,C002,C002,10000.00,OM-9," "$f" || { cat "$f"; fail "MCS payment row for a paid-up vendor"; }
+# the reapplication is a journal: the party both sides, no bank row
+grep -q "^01,2026,JRNL,.*,P4,D,D001,D001,5000.00,UTR-OLD," "$f" || { cat "$f"; fail "MCS journal row, On Account side"; }
+grep -q "^01,2026,JRNL,.*,P4,C,D001,D001,5000.00,INV-101," "$f" || { cat "$f"; fail "MCS journal row, invoice side"; }
+[ "$(grep -c ",P4,.*,B001," "$f")" = 0 ] || { cat "$f"; fail "MCS journal has a bank row"; }
+grep -q ",P0," "$f" && { cat "$f"; fail "a posting before export_from was exported"; }
+grep -q ",P3," "$f" && { cat "$f"; fail "a voucher with no account was written"; }
 # a wrong password is a failed sync, recorded, not a crash
 check 200 "${M[@]}" -X PUT -d '{"value":"wrong"}' "$base/t/books/secrets/mcs.db.password"
 code=$(curl -sS -o "$tmp/body" -w '%{http_code}' "${O[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/mcs/sync")
@@ -170,6 +213,12 @@ test -f "$DATA_DIR/sandbox/books/books/tally-sample/ledgers.xml" || fail "sandbo
 check 200 "${V[@]}" "$base/t/books/bookkeeping"
 S=$(book tally-sample)
 expect "$S.mismatches.map(m=>m.side+':'+m.kind).sort().join()" "ap:missing_in_i2c,ar:amount_differs,ar:missing_in_books,ar:missing_in_i2c"
+# no export_from: reconciling works, but nothing is exported, and the page says why
+expect "$S.exports.ready" 0
+expect "$S.exports.error.includes('needs export_from')" true
+check 409 "${M[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/tally-sample/preview"
+grep -q "export_from" "$tmp/body" || fail "preview without export_from not refused"
+check 409 "${M[@]}" -X POST -d '{}' "$base/t/books/bookkeeping/tally-sample/export"
 
 # everything is in the audit log
 for a in books.synced books.exported books.export_previewed connector.failed; do

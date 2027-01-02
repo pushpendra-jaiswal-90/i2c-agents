@@ -582,7 +582,19 @@ and bills in another currency are counted but not compared (books hold them in t
 journal) and every AP payment the bank settled (vendor Dr per bill, bank Cr, TDS payable Cr) becomes a voucher. A
 voucher is held back with the reason when it does not balance, is not in the base currency, names a ledger the books
 do not have, or the period is frozen. **Preview** shows the XML or CSV and sends nothing. **Send** needs the
-`books.post` permission; sync and preview need `books.sync`.
+`books.post` permission; sync and preview need `books.sync`. Send sends exactly the vouchers the page counted; a
+voucher that became ready after the page loaded waits for the next look.
+
+- **`export_from` is required** (`yyyy-mm-dd`): the first day whose receipts and payments become vouchers. There is no
+  default, so a first Send cannot turn the whole posting history into vouchers. Sync and reconciliation work without it;
+  the Vouchers tab says why nothing can be exported yet.
+- **Live Tally requires `company`**, the company name exactly as Tally shows it. Without it TallyPrime reads and books
+  into whichever company is open on that PC.
+- **Reapplied cash** (held on account, applied to an invoice later) is a **Journal**: the customer is debited On
+  Account and credited against the invoice. It has no bank line, because the bank counted the cash when it came in.
+  MCSCA writes these rows to `journal_book` (default `JRNL`).
+- Customers and vendors paid in full are still matched to their ledger (map, GSTIN, name, code), after the parties with
+  open items. A voucher whose party has no ledger in the books is held back, for Tally and for MCSCA.
 
 | Permission | Roles |
 |---|---|
@@ -592,11 +604,11 @@ do not have, or the period is frozen. **Preview** shows the XML or CSV and sends
 ```bash
 # TallyPrime on the office network; the ledger names are the ones in your Tally company
 docker compose run --rm agent connectors put --tenant acme-in --id tally --kind tally --mode live --by admin \
-  --config '{"url":"http://tally-pc:9000","company":"Acme Industries Pvt Ltd","ledgers":{"bank":"HDFC Bank","tds_receivable":"TDS Receivable","tds_payable":"TDS Payable"}}'
+  --config '{"url":"http://tally-pc:9000","company":"Acme Industries Pvt Ltd","export_from":"2027-01-01","ledgers":{"bank":"HDFC Bank","tds_receivable":"TDS Receivable","tds_payable":"TDS Payable"}}'
 # MCSCA: create a MySQL user with SELECT only, store its password, name the books and groups
 docker compose run --rm agent secrets put --tenant acme-in --name mcs.db.password --by admin   # asks for the value; or use the Integrations page
 docker compose run --rm agent connectors put --tenant acme-in --id mcs --kind mcs --mode live --by admin \
-  --config '{"host":"mcs-server","database":"mcsca","user":"i2c_readonly","password_secret":"mcs.db.password","company":"01","year":"2026","sales_books":["SALE"],"purchase_books":["PURC"],"debtor_groups":["SD"],"creditor_groups":["SC"]}'
+  --config '{"host":"mcs-server","database":"mcsca","user":"i2c_readonly","password_secret":"mcs.db.password","company":"01","year":"2026","export_from":"2027-01-01","sales_books":["SALE"],"purchase_books":["PURC"],"debtor_groups":["SD"],"creditor_groups":["SC"]}'
 docker compose run --rm agent connectors run --tenant acme-in --id tally      # sync and reconcile
 docker compose run --rm agent books status --tenant acme-in
 docker compose run --rm agent books export --tenant acme-in --id tally --dry-run true

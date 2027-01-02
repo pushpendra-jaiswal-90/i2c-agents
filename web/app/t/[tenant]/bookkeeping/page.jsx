@@ -65,6 +65,7 @@ function Book({ tenant, b, ccy, modules, reload }) {
   const [tab, setTab] = useState(modules[0] || "review");
   const [preview, setPreview] = useState(null);
   const ready = b.exports.ready;
+  const readyIds = b.exports.readyIds || [];
   const tabs = [...modules.map((m) => [m, SIDE[m]]), ["review", `Items to review (${b.mismatchesTotal})`],
     ["vouchers", `Vouchers (${ready + b.exports.blocked})`], ["history", "Sync history"]];
   const last = b.syncs[0];
@@ -84,9 +85,10 @@ function Book({ tenant, b, ccy, modules, reload }) {
             <Act label="Preview vouchers" disabled={!b.synced} run={() => Target.previewVouchers(tenant, c.id)} after={(r) => setPreview(r)} />
           </Can>
           <Can perm="books.post">
-            <Act label={`Send ${ready} voucher${ready === 1 ? "" : "s"}`} disabled={!b.synced || ready === 0 || !c.enabled}
-              confirm={`Send ${ready} voucher(s) to ${KIND[c.kind]}? Each one is sent once; vouchers with problems are held back.`}
-              run={() => Target.exportVouchers(tenant, c.id)}
+            {/* Send names the vouchers counted here: anything that became pending after the page loaded waits for the next look */}
+            <Act label={`Send ${ready} voucher${ready === 1 ? "" : "s"}`} disabled={!b.synced || ready === 0 || !c.enabled || !readyIds.length}
+              confirm={`Send ${readyIds.length} voucher(s) to ${KIND[c.kind]}? Each one is sent once; vouchers with problems are held back.`}
+              run={() => Target.exportVouchers(tenant, c.id, readyIds)}
               after={(r) => { setPreview(null); setTab("vouchers"); reload(); return r; }} />
           </Can>
         </div>
@@ -207,8 +209,9 @@ function Vouchers({ b, ccy }) {
   const e = b.exports;
   const by = e.byStatus || {};
   return <>
+    {e.error && <p className="note-inline bad">Vouchers cannot be exported yet: {e.error}</p>}
     <p className="muted">
-      {e.ready} ready ({money(e.readyCents, ccy)}) · {e.blocked} held back · sent {by.sent?.n || 0} · written to file {by.file?.n || 0} · failed {by.failed?.n || 0}
+      {e.exportFrom && <>From {e.exportFrom} · </>}{e.ready} ready ({money(e.readyCents, ccy)}) · {e.blocked} held back · sent {by.sent?.n || 0} · written to file {by.file?.n || 0} · failed {by.failed?.n || 0}
     </p>
     <h3>Ready to send</h3>
     {e.readyItems.length === 0 ? <Empty>No vouchers waiting.</Empty> : <VoucherRows items={e.readyItems} ccy={ccy} />}
