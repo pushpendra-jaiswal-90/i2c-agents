@@ -153,3 +153,77 @@ class BooksSpec extends munit.FunSuite:
     assertEquals(r.parties.count(_.bookKey.contains("Alpha Traders")), 1)
     assertEquals(r.mismatches.count(_.kind == "party_not_in_books"), 1)
   }
+
+  // ---------- regressions from the review of the first bookkeeping PR ----------
+
+  test("export ledgers: a customer or vendor paid in full still gets its book ledger, not the i2c name") {
+    val snap = Snapshot(List(
+      Party("ar", "D001", "KIRANA KING PVT. LTD.", Some("27AAACK1234A1Z5"), 100000L),
+      Party("ar", "D009", "Paid Up Traders", Some("27AAAPU0000A1Z1"), 0L),
+      Party("ap", "C002", "OFFICE MART", None, 0L)), Nil, "test")
+    val open = List(OwnParty("ar", "C1", "Kirana King Private Limited", Some("27AAACK1234A1Z5")))
+    // C9 and V2 have nothing open in i2c any more, so reconcile never sees them
+    val named = List(OwnParty("ar", "C1", "Kirana King Private Limited", Some("27AAACK1234A1Z5")),
+      OwnParty("ar", "C9", "Paid-Up Traders Pvt Ltd", Some("27AAAPU0000A1Z1")), OwnParty("ap", "V2", "Office Mart Private Limited", None))
+    val own = List(Own("ar", "C1", "Kirana King Private Limited", Some("27AAACK1234A1Z5"), "INV-1", 100000L, 100000L, None, None))
+    assertEquals(reconcile(own, open, snap, Map.empty).parties.flatMap(_.i2cId), List("C1"))
+    assertEquals(ledgerKeys(open, named, snap, Map.empty),
+      Map(("ar", "C1") -> "D001", ("ar", "C9") -> "D009", ("ap", "V2") -> "C002"))
+    // the party map works for paid-up parties too
+    assertEquals(ledgerKeys(Nil, List(OwnParty("ap", "V7", "Someone Else", None)), snap, Map("V7" -> "C002")), Map(("ap", "V7") -> "C002"))
+  }
+
+  test("export ledgers: a paid-up party never takes the ledger of a party with open items") {
+    val snap = Snapshot(List(Party("ar", "Alpha Traders", "Alpha Traders", None, 200L)), Nil, "test")
+    // both names come to the same ledger by name and "Alpha Traders" sorts first; the party with open items keeps it
+    val open = List(OwnParty("ar", "B", "Alpha Traders Ltd", None))
+    val paid = List(OwnParty("ar", "A", "Alpha Traders", None))
+    assertEquals(ledgerKeys(open, paid, snap, Map.empty), Map(("ar", "B") -> "Alpha Traders"))
+  }
+
+  test("reapplied cash is a Journal with no bank line: the bank counted the cash when it came in") {
+    assertEquals(reappliedFrom("UTR-9~R1"), Some("UTR-9"))
+    assertEquals(reappliedFrom("UTR-9~R12"), Some("UTR-9"))
+    assertEquals(reappliedFrom("UTR-9"), None)
+    assertEquals(reappliedFrom("~R1"), None)
+    val j = reapplyJournal("P9", "UTR-9~R1", "UTR-9", LocalDate.of(2026, 12, 20), "INR",
+      List(("INV-101", "Kirana King Private Limited", 500000L, 0L)), "Discount Allowed")
+    assertEquals((j.vtype, j.partyLedger, j.amount, j.balanced), ("Journal", "Kirana King Private Limited", 500000L, true))
+    assert(!j.lines.exists(_.role == "bank"), j.lines.toString)
+    // Tally: the one party ledger is debited On Account and credited against the invoice; the entries are not netted away
+    val x = scala.xml.XML.loadString(Tally.importEnvelope(List(Tally.voucherXml(j, "acme-in")), Some("Acme")))
+    val v = (x \\ "VOUCHER").head
+    assertEquals(v \@ "VCHTYPE", "Journal")
+    val entries = (v \ "ALLLEDGERENTRIES.LIST").map(e => ((e \ "LEDGERNAME").text, (e \ "AMOUNT").text, (e \\ "BILLTYPE").text, (e \\ "NAME").text)).toList
+    assertEquals(entries.sorted, List(("Kirana King Private Limited", "-5000.00", "On Account", "UTR-9"), ("Kirana King Private Limited", "5000.00", "Agst Ref", "INV-101")))
+    // MCSCA: two rows for the party, none for the bank
+    val rows = Mcs.voucherRows(j, "01", "2026", "JRNL", Map("Kirana King Private Limited" -> "D001", "Bank Account" -> "B001"))
+    assertEquals(rows.map(_.split(",").slice(5, 10).mkString(",")).sorted, List("C,D001,Kirana King Private Limited,5000.00,INV-101", "D,D001,Kirana King Private Limited,5000.00,UTR-9"))
+    // a deduction on a reapplication still balances
+    assert(reapplyJournal("P9", "UTR-9~R1", "UTR-9", LocalDate.of(2026, 12, 20), "INR", List(("INV-101", "K", 500000L, 1000L)), "Discount Allowed").balanced)
+  }
+
+  def connector(kind: String, mode: String, config: ujson.Obj) = Connectors.Connector("t", "books", kind, mode, config, true, None, None, 0)
+
+  test("export start: no default date, so a first Send cannot export the whole posting history") {
+    val none = intercept[ToolError](exportFrom(connector("tally", "sandbox", ujson.Obj())))
+    assertEquals(none.code, "connector_config"); assert(none.message.contains("export_from"), none.message)
+    intercept[ToolError](exportFrom(connector("mcs", "sandbox", ujson.Obj("export_from" -> ""))))
+    intercept[ToolError](exportFrom(connector("mcs", "sandbox", ujson.Obj("export_from" -> "01/12/2026"))))
+    assertEquals(exportFrom(connector("mcs", "sandbox", ujson.Obj("export_from" -> "2026-12-01"))), LocalDate.of(2026, 12, 1))
+    intercept[ToolError](Connectors.validate("tally", "tally", "sandbox", ujson.Obj("export_from" -> "1 Dec")))
+    Connectors.validate("tally", "tally", "sandbox", ujson.Obj("export_from" -> "2026-12-01"))
+    Connectors.validate("tally", "tally", "sandbox", ujson.Obj()) // saving without it is fine: sync and reconcile do not need it
+  }
+
+  test("live Tally needs the company, so vouchers never land in whichever company is open") {
+    val e = intercept[ToolError](tallyCompany(connector("tally", "live", ujson.Obj("url" -> "http://tally-pc:9000"))))
+    assert(e.message.contains("company"), e.message)
+    intercept[ToolError](tallyCompany(connector("tally", "live", ujson.Obj("company" -> ""))))
+    assertEquals(tallyCompany(connector("tally", "live", ujson.Obj("company" -> "Acme Industries"))), Some("Acme Industries"))
+    assertEquals(tallyCompany(connector("tally", "sandbox", ujson.Obj())), None)
+    intercept[ToolError](Connectors.validate("tally", "tally", "live", ujson.Obj("url" -> "http://tally-pc:9000")))
+    intercept[ToolError](Connectors.validate("tally", "tally", "live", ujson.Obj("url" -> "http://tally-pc:9000", "company" -> " ")))
+    Connectors.validate("tally", "tally", "live", ujson.Obj("url" -> "http://tally-pc:9000", "company" -> "Acme Industries"))
+    Connectors.validate("tally", "tally", "sandbox", ujson.Obj())
+  }

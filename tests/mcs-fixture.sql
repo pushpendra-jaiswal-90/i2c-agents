@@ -14,6 +14,7 @@ INSERT INTO mnpim (comcd, coyr, accd, acname, toa, grpcd, xstno, clbal) VALUES
   ('01', '2026', 'D001', 'KIRANA KING PVT. LTD.', 'ACC', 'SD', '27AAACK1234A1Z5', 140000.00),
   ('01', '2026', 'D002', 'Raj Stores', 'ACC', 'SD', '', 20000.00),
   ('01', '2026', 'C001', 'Steel Supply Co', 'ACC', 'SC', '', -80000.00),
+  ('01', '2026', 'C002', 'OFFICE MART', 'ACC', 'SC', '', 0),
   ('01', '2026', 'B001', 'HDFC Bank', 'ACC', 'BK', '', 500000.00),
   ('02', '2026', 'D001', 'Another company, same code', 'ACC', 'SD', '', 999.00);
 INSERT INTO mntra (cocd, coyr, bkcd, trdt, vono, voex, duedt, crdr, accd, amnt, amntrp, amntrpad) VALUES

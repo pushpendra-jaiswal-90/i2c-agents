@@ -49,9 +49,9 @@ object Connectors:
     Db.use(db => Db.rows(db, s"SELECT $cols FROM connectors WHERE tenant_id=? AND connector_id=?", tenant, id)(row)).headOption
       .getOrElse(throw ToolError("unknown_connector", id))
 
-  /** Config may name secrets (keys ending in _secret) but never hold one: a value that looks like a credential is refused. */
-  def put(tenant: String, id: String, kind: String, mode: String, config: ujson.Obj, by: String): Connector =
-    Platform.migrate()
+  /** The checks a connector's settings must pass before they are saved. Config may name secrets (keys ending in
+    * _secret) but never hold one: a value that looks like a credential is refused. */
+  def validate(id: String, kind: String, mode: String, config: ujson.Obj): Unit =
     if !id.matches("[a-z0-9][a-z0-9-]{1,39}") then throw ToolError("bad_id", "connector ids are 2-40 characters: a-z, 0-9, -")
     if !kinds(kind) then throw ToolError("bad_kind", s"kind is one of ${kinds.toList.sorted.mkString(", ")}")
     if !Set("sandbox", "live")(mode) then throw ToolError("bad_mode", "mode is sandbox or live")
@@ -64,8 +64,18 @@ object Connectors:
       val u = config.value.get("url").flatMap(_.strOpt).getOrElse("http://localhost:9000")
       if !scala.util.Try(java.net.URI.create(u)).toOption.exists(x => Set("http", "https")(x.getScheme) && x.getHost != null) then
         throw ToolError("connector_config", "live Tally needs url: TallyPrime's XML server, for example http://tally-pc:9000")
+      // without it, Tally reads and books into whichever company is open on that PC
+      if !config.value.get("company").flatMap(_.strOpt).exists(_.trim.nonEmpty) then
+        throw ToolError("connector_config", "live Tally needs company: the company name exactly as Tally shows it")
+    if Books.kinds(kind) then config.value.get("export_from").flatMap(_.strOpt).filter(_.trim.nonEmpty).foreach { d =>
+      if Try(LocalDate.parse(d.trim)).isFailure then throw ToolError("connector_config", s"export_from '$d' is not a date (yyyy-mm-dd)")
+    }
     if kind == "bank_sftp" && mode == "live" && !config.value.contains("host_key_sha256") then
       throw ToolError("host_key_required", "live SFTP needs the bank's host key fingerprint (host_key_sha256)")
+
+  def put(tenant: String, id: String, kind: String, mode: String, config: ujson.Obj, by: String): Connector =
+    Platform.migrate()
+    validate(id, kind, mode, config)
     val before = Try(get(tenant, id)).toOption
     Db.use(db => Db.exec(db,
       """INSERT INTO connectors(tenant_id, connector_id, kind, mode, config, created_by) VALUES (?,?,?,?,?::jsonb,?)
